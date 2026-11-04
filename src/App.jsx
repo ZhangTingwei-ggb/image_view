@@ -4,6 +4,7 @@ import TopBar from './components/TopBar'
 import Sidebar from './components/Sidebar'
 import CaseStrip from './components/CaseStrip'
 import SliceViewer from './components/SliceViewer'
+import OverlayViewer from './components/OverlayViewer'
 import ToastViewport from './components/ToastViewport'
 import ImportOverlay from './components/ImportOverlay'
 import ImportSourcesDialog from './components/ImportSourcesDialog'
@@ -111,6 +112,8 @@ export default function App() {
   const [sourcesDialogOpen, setSourcesDialogOpen] = useState(false)
   const [dragActive, setDragActive] = useState(false)
   const [toasts, setToasts] = useState([])
+  const [viewLayout, setViewLayout] = useState('split')
+  const [overlayOpacity, setOverlayOpacity] = useState({ he: 1, ihc: 0.5 })
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
   const [imageCache, setImageCache] = useState({})
@@ -463,6 +466,25 @@ export default function App() {
   const handleSelectAlignTarget = useCallback((target) => {
     if (target !== 'image' && target !== 'annotation') return
     setAlignTarget(target)
+  }, [])
+
+  const handleChangeViewLayout = useCallback((next) => {
+    if (next !== 'split' && next !== 'overlay') return
+    setViewLayout(next)
+    // Anchors only make sense between two separate maps.
+    setAnchorMode(false)
+    setAnchorPair(null)
+    setFitNonce((value) => value + 1)
+  }, [])
+
+  const handleChangeOverlayOpacity = useCallback((side, value) => {
+    if (side !== 'he' && side !== 'ihc') return
+    const numeric = Number(value)
+    if (!Number.isFinite(numeric)) return
+    setOverlayOpacity((current) => ({
+      ...current,
+      [side]: Math.min(1, Math.max(0, numeric)),
+    }))
   }, [])
 
   const handleToggleAnchorMode = useCallback(() => {
@@ -917,6 +939,8 @@ export default function App() {
       <TopBar
         syncEnabled={syncEnabled}
         onToggleSync={() => setSyncEnabled((value) => !value)}
+        viewLayout={viewLayout}
+        onChangeViewLayout={handleChangeViewLayout}
         onImport={openSourcesDialog}
         onExport={handleExport}
         canExport={canExport}
@@ -971,48 +995,69 @@ export default function App() {
                 onToggleAnchorMode={handleToggleAnchorMode}
                 onFinishAnchor={finishAnchor}
                 onCancelAnchor={cancelAnchor}
+                anchorsDisabled={viewLayout === 'overlay'}
               />
 
-              <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 p-3">
-                <SliceViewer
-                  kind="he"
-                  viewIndex={1}
-                  imageFile={resolvedHeFile}
-                  annotationLayers={heViewAnnotations}
-                  annotationOffsets={annotationLayerOffsets}
-                  imageOffset={EMPTY_OFFSET}
-                  fitNonce={fitNonce}
-                  onMapReady={handleRegisterMap}
-                  onViewChange={handleMapViewChange}
-                  onZoomAnim={handleMapZoomAnim}
-                  onResetOffset={NOOP}
-                  onToggleAnnotationLayer={handleToggleHeViewLayer}
-                  anchorMode={anchorMode}
-                  anchorPair={anchorPair}
-                  onAnchorPlace={handleAnchorPlace}
-                  onAnchorDrag={handleAnchorDrag}
-                />
-                <SliceViewer
-                  kind="ihc"
-                  viewIndex={2}
-                  imageFile={resolvedIhcFile}
-                  annotationLayers={ihcViewAnnotations}
-                  annotationOffsets={annotationLayerOffsets}
-                  imageOffset={imageOffset}
-                  activeTarget={effectiveAlignTarget}
-                  activeOffset={activeOffset}
-                  fitNonce={fitNonce}
-                  onMapReady={handleRegisterMap}
-                  onViewChange={handleMapViewChange}
-                  onZoomAnim={handleMapZoomAnim}
-                  onResetOffset={handleResetOffset}
-                  onToggleAnnotationLayer={handleToggleIhcViewLayer}
-                  anchorMode={anchorMode}
-                  anchorPair={anchorPair}
-                  onAnchorPlace={handleAnchorPlace}
-                  onAnchorDrag={handleAnchorDrag}
-                />
-              </div>
+              {viewLayout === 'overlay' ? (
+                <div className="grid min-h-0 flex-1 gap-3 p-3">
+                  <OverlayViewer
+                    heImageFile={resolvedHeFile}
+                    ihcImageFile={resolvedIhcFile}
+                    annotationLayers={heViewAnnotations}
+                    annotationOffsets={annotationLayerOffsets}
+                    imageOffset={imageOffset}
+                    heOpacity={overlayOpacity.he}
+                    ihcOpacity={overlayOpacity.ihc}
+                    onOpacityChange={handleChangeOverlayOpacity}
+                    activeTarget={effectiveAlignTarget}
+                    activeOffset={activeOffset}
+                    fitNonce={fitNonce}
+                    onResetOffset={handleResetOffset}
+                    onToggleAnnotationLayer={handleToggleHeViewLayer}
+                  />
+                </div>
+              ) : (
+                <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 p-3">
+                  <SliceViewer
+                    kind="he"
+                    viewIndex={1}
+                    imageFile={resolvedHeFile}
+                    annotationLayers={heViewAnnotations}
+                    annotationOffsets={annotationLayerOffsets}
+                    imageOffset={EMPTY_OFFSET}
+                    fitNonce={fitNonce}
+                    onMapReady={handleRegisterMap}
+                    onViewChange={handleMapViewChange}
+                    onZoomAnim={handleMapZoomAnim}
+                    onResetOffset={NOOP}
+                    onToggleAnnotationLayer={handleToggleHeViewLayer}
+                    anchorMode={anchorMode}
+                    anchorPair={anchorPair}
+                    onAnchorPlace={handleAnchorPlace}
+                    onAnchorDrag={handleAnchorDrag}
+                  />
+                  <SliceViewer
+                    kind="ihc"
+                    viewIndex={2}
+                    imageFile={resolvedIhcFile}
+                    annotationLayers={ihcViewAnnotations}
+                    annotationOffsets={annotationLayerOffsets}
+                    imageOffset={imageOffset}
+                    activeTarget={effectiveAlignTarget}
+                    activeOffset={activeOffset}
+                    fitNonce={fitNonce}
+                    onMapReady={handleRegisterMap}
+                    onViewChange={handleMapViewChange}
+                    onZoomAnim={handleMapZoomAnim}
+                    onResetOffset={handleResetOffset}
+                    onToggleAnnotationLayer={handleToggleIhcViewLayer}
+                    anchorMode={anchorMode}
+                    anchorPair={anchorPair}
+                    onAnchorPlace={handleAnchorPlace}
+                    onAnchorDrag={handleAnchorDrag}
+                  />
+                </div>
+              )}
             </>
           ) : (
             <WorkspaceEmpty

@@ -53,6 +53,8 @@ function BrandMark() {
 export default function TopBar({
   syncEnabled,
   onToggleSync,
+  viewLayout = 'split',
+  onChangeViewLayout,
   onImport,
   onExport,
   canExport,
@@ -94,81 +96,129 @@ export default function TopBar({
 
       <div className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 2xl:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="hidden items-center gap-2 xl:flex">
-            <span className="text-[10px] uppercase tracking-[0.12em] text-[#717985]">
+          <div className="flex items-center gap-2">
+            <span className="hidden text-[10px] uppercase tracking-[0.12em] text-[#717985] xl:inline">
               视图布局
             </span>
-            <div className="flex h-7 items-center gap-1.5 rounded-md border border-[#41464f] bg-[#2c2e33] px-2.5 text-[11px] text-[#c3cad5]">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 16 16"
-                fill="none"
-                aria-hidden="true"
+            <div
+              role="group"
+              aria-label="视图布局"
+              className="flex h-8 items-center gap-0.5 rounded-md border border-[#41464f] bg-[#2c2e33] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout?.('split')}
+                aria-pressed={viewLayout === 'split'}
+                title="左右两张切片并排对比"
+                className={`flex h-7 items-center gap-1.5 rounded px-2 text-[11px] transition-colors ${
+                  viewLayout === 'split'
+                    ? 'bg-[#3b4557] text-[#dbe6f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-[#8a919c] hover:text-[#c2ccda]'
+                }`}
               >
-                <rect
-                  x="1.5"
-                  y="2.5"
-                  width="5.4"
-                  height="11"
-                  rx="1"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                />
-                <rect
-                  x="9.1"
-                  y="2.5"
-                  width="5.4"
-                  height="11"
-                  rx="1"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                />
-              </svg>
-              2 View · 横排
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect
+                    x="1.5"
+                    y="2.5"
+                    width="5.4"
+                    height="11"
+                    rx="1"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                  <rect
+                    x="9.1"
+                    y="2.5"
+                    width="5.4"
+                    height="11"
+                    rx="1"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+                2 View
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout?.('overlay')}
+                aria-pressed={viewLayout === 'overlay'}
+                title="HE / IHC 图像叠加，可分别调整透明度"
+                className={`flex h-7 items-center gap-1.5 rounded px-2 text-[11px] transition-colors ${
+                  viewLayout === 'overlay'
+                    ? 'bg-[#3b4557] text-[#dbe6f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-[#8a919c] hover:text-[#c2ccda]'
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect
+                    x="2.2"
+                    y="2.8"
+                    width="8.2"
+                    height="10.4"
+                    rx="1.2"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                  <rect
+                    x="5.6"
+                    y="4.6"
+                    width="8.2"
+                    height="10.4"
+                    rx="1.2"
+                    fill="rgba(101,230,178,0.18)"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+                叠加
+              </button>
             </div>
           </div>
 
-          <span className="hidden h-4 w-px bg-[#3b3e45] xl:block" />
+          {viewLayout === 'split' && (
+            <>
+              <span className="hidden h-4 w-px bg-[#3b3e45] xl:block" />
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={syncEnabled}
-            aria-label="切换双屏联动"
-            onClick={onToggleSync}
-            title="同步双侧视图的缩放与平移"
-            className={`group flex h-8 items-center gap-2 rounded-md border px-2.5 transition-all ${
-              syncEnabled
-                ? 'border-[#3961ad]/60 bg-[#263752]/55 text-[#b7ceff]'
-                : 'border-[#41464f] bg-[#2b2d31] text-[#8a919c] hover:border-[#525863]'
-            }`}
-          >
-            {syncEnabled ? (
-              <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-            ) : (
-              <Unlink className="h-3.5 w-3.5" strokeWidth={1.8} />
-            )}
-            <span className="hidden whitespace-nowrap text-[11px] font-medium md:inline">
-              双屏联动
-            </span>
-            <span
-              className={`relative ml-0.5 inline-block h-4 w-[30px] shrink-0 rounded-full transition-colors ${
-                syncEnabled ? 'bg-[#4f7df3]' : 'bg-[#474b53]'
-              }`}
-              aria-hidden="true"
-            >
-              <span
-                className={`absolute left-[2px] top-[2px] h-3 w-3 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-150 ${
-                  syncEnabled ? 'translate-x-[14px]' : 'translate-x-0'
+              <button
+                type="button"
+                role="switch"
+                aria-checked={syncEnabled}
+                aria-label="切换双屏联动"
+                onClick={onToggleSync}
+                title="同步双侧视图的缩放与平移"
+                className={`group flex h-8 items-center gap-2 rounded-md border px-2.5 transition-all ${
+                  syncEnabled
+                    ? 'border-[#3961ad]/60 bg-[#263752]/55 text-[#b7ceff]'
+                    : 'border-[#41464f] bg-[#2b2d31] text-[#8a919c] hover:border-[#525863]'
                 }`}
-              />
-            </span>
-          </button>
+              >
+                {syncEnabled ? (
+                  <Link2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                ) : (
+                  <Unlink className="h-3.5 w-3.5" strokeWidth={1.8} />
+                )}
+                <span className="hidden whitespace-nowrap text-[11px] font-medium md:inline">
+                  双屏联动
+                </span>
+                <span
+                  className={`relative ml-0.5 inline-block h-4 w-[30px] shrink-0 rounded-full transition-colors ${
+                    syncEnabled ? 'bg-[#4f7df3]' : 'bg-[#474b53]'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <span
+                    className={`absolute left-[2px] top-[2px] h-3 w-3 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-150 ${
+                      syncEnabled ? 'translate-x-[14px]' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+              </button>
 
-          <span className="hidden whitespace-nowrap text-[10px] text-[#6f7681] 2xl:block">
-            View 1 / View 2 同步缩放与平移
-          </span>
+              <span className="hidden whitespace-nowrap text-[10px] text-[#6f7681] 2xl:block">
+                View 1 / View 2 同步缩放与平移
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

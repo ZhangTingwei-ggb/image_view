@@ -1,0 +1,820 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import L from 'leaflet'
+import {
+  AlertTriangle,
+  EyeOff,
+  ImageOff,
+  Layers3,
+  Loader2,
+  Maximize2,
+  Move3d,
+  RotateCcw,
+} from 'lucide-react'
+import { countGeoJSONFeatures, toLeafletGeoJSON } from '../utils/geojson'
+import { ANNOTATION_META, LAYER_PANE_IDS } from './annotationTheme'
+
+const EMPTY_OFFSET = Object.freeze({ x: 0, y: 0 })
+
+const OVERLAY_IMAGE_PANES = {
+  he: 'overlayHeImagePane',
+  ihc: 'overlayIhcImagePane',
+}
+
+const IMAGE_META = {
+  he: {
+    label: 'HE 图像',
+    short: 'HE',
+    dotClass: 'bg-[#ff6f91]',
+    accent: '#ff7a9a',
+    track: 'rgba(255,111,145,0.95)',
+  },
+  ihc: {
+    label: 'IHC 图像',
+    short: 'IHC',
+    dotClass: 'bg-[#5be4ae]',
+    accent: '#65e6b2',
+    track: 'rgba(101,230,178,0.95)',
+  },
+}
+
+function formatSigned(value) {
+  return `${value >= 0 ? '+' : ''}${value}`
+}
+
+function formatCoordinate(value) {
+  if (value === null || value === undefined) return '—'
+  return Number(value).toFixed(1)
+}
+
+function imageBounds(image) {
+  if (!image?.url) return null
+  return L.latLngBounds(
+    [0, 0],
+    [Number(image.height) || 1000, Number(image.width) || 1000],
+  )
+}
+
+function sliderBackground(value, color) {
+  const percent = Math.max(0, Math.min(100, value))
+  return `linear-gradient(to right, ${color} 0%, ${color} ${percent}%, rgba(255,255,255,0.12) ${percent}%, rgba(255,255,255,0.12) 100%)`
+}
+
+function OverlayViewer({
+  heImageFile,
+  ihcImageFile,
+  annotationLayers = [],
+  annotationOffsets = {},
+  imageOffset = EMPTY_OFFSET,
+  heOpacity = 0.7,
+  ihcOpacity = 0.7,
+  onOpacityChange,
+  activeTarget = 'image',
+  activeOffset = EMPTY_OFFSET,
+  fitNonce,
+  onResetOffset,
+  onToggleAnnotationLayer,
+}) {
+  const mapNodeRef = useRef(null)
+  const mapRef = useRef(null)
+  const heImageLayerRef = useRef(null)
+  const ihcImageLayerRef = useRef(null)
+  const annotationLayerRefs = useRef({})
+  const annotationRendererRefs = useRef({})
+  const cursorFrameRef = useRef(0)
+  const referenceHeightRef = useRef(null)
+  const [mapReady, setMapReady] = useState(false)
+  const [cursor, setCursor] = useState(null)
+  const [zoom, setZoom] = useState(-1)
+  const [imageStates, setImageStates] = useState({
+    he: { url: null, state: 'empty' },
+    ihc: { url: null, state: 'empty' },
+  })
+
+  const heImage = heImageFile?.image || null
+  const ihcImage = ihcImageFile?.image || null
+  const referenceImage = heImage || ihcImage
+  const referenceHeight = referenceImage?.height || null
+  referenceHeightRef.current = referenceHeight
+
+  const heError = heImageFile?.error || null
+  const ihcError = ihcImageFile?.error || null
+  const heLoading = Boolean(heImageFile?.loading) && !heError
+  const ihcLoading = Boolean(ihcImageFile?.loading) && !ihcError
+
+  const stateFor = (side, image) => {
+    if (!image?.url) return 'empty'
+    const entry = imageStates[side]
+    return entry.url === image.url ? entry.state : 'loading'
+  }
+  const heState = stateFor('he', heImage)
+  const ihcState = stateFor('ihc', ihcImage)
+  const anyImageError = heState === 'error' || ihcState === 'error'
+
+  const availableLayers = useMemo(
+    () => annotationLayers.filter((layer) => Boolean(layer.file)),
+    [annotationLayers],
+  )
+  const layerDetails = useMemo(
+    () =>
+      availableLayers.map((layer) => ({
+        ...layer,
+        featureCount: countGeoJSONFeatures(layer.file?.geojson),
+        loading: Boolean(layer.file?.loading) && !layer.file?.error,
+        error: layer.file?.error || null,
+        dataReady: Boolean(layer.file?.geojson),
+      })),
+    [availableLayers],
+  )
+  const layerDataSignature = annotationLayers
+    .map(
+      (layer) =>
+        `${layer.key}:${layer.visible ? 1 : 0}:${layer.file?.id || 'none'}:${
+          layer.file?.error
+            ? 'error'
+            : layer.file?.geojson
+              ? 'ready'
+              : layer.file?.loading
+                ? 'loading'
+                : 'empty'
+        }`,
+    )
+    .join('|')
+  const activeLayerCount = layerDetails.filter(
+    (layer) => layer.visible && layer.dataReady,
+  ).length
+  const annotationError = layerDetails.find((layer) => layer.error)?.error
+
+  const heAnnotationHeight =
+    heImage?.height || ihcImage?.height || referenceHeight || 1000
+  const heightFor = (side) =>
+    side === 'he'
+      ? heAnnotationHeight
+      : ihcImage?.height || heImage?.height || 1000
+
+  useEffect(() => {
+    if (!mapNodeRef.current || mapRef.current) return undefined
+
+    const map = L.map(mapNodeRef.current, {
+      crs: L.CRS.Simple,
+      minZoom: -6,
+      maxZoom: 5,
+      zoomSnap: 0.05,
+      zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 105,
+      zoomControl: false,
+      attributionControl: false,
+      keyboard: false,
+      doubleClickZoom: true,
+      scrollWheelZoom: true,
+      touchZoom: true,
+      zoomAnimation: true,
+      preferCanvas: false,
+    })
+
+    mapRef.current = map
+
+    map.createPane('overlayBasePane')
+    const basePane = map.getPane('overlayBasePane')
+    basePane.style.zIndex = '150'
+    basePane.style.pointerEvents = 'none'
+
+    ;['he', 'ihc'].forEach((side, index) => {
+      map.createPane(OVERLAY_IMAGE_PANES[side])
+      const pane = map.getPane(OVERLAY_IMAGE_PANES[side])
+      pane.style.zIndex = String(200 + index)
+      pane.style.pointerEvents = 'none'
+      pane.style.willChange = 'transform'
+    })
+
+    ;['he', 'ihc'].forEach((layerKey, index) => {
+      map.createPane(LAYER_PANE_IDS[layerKey])
+      const pane = map.getPane(LAYER_PANE_IDS[layerKey])
+      pane.style.zIndex = String(410 + index)
+      pane.style.pointerEvents = 'none'
+      pane.style.willChange = 'transform'
+    })
+
+    map.setView([500, 500], -1, { animate: false })
+    L.control
+      .zoom({
+        position: 'bottomright',
+        zoomInTitle: '放大',
+        zoomOutTitle: '缩小',
+      })
+      .addTo(map)
+
+    const handleZoom = () => setZoom(map.getZoom())
+
+    const handleMouseMove = (event) => {
+      if (cursorFrameRef.current) return
+      cursorFrameRef.current = window.requestAnimationFrame(() => {
+        cursorFrameRef.current = 0
+        const height = referenceHeightRef.current
+        setCursor({
+          x: event.latlng.lng,
+          y: height ? height - event.latlng.lat : event.latlng.lat,
+        })
+      })
+    }
+
+    const handleMouseOut = () => {
+      if (cursorFrameRef.current) {
+        window.cancelAnimationFrame(cursorFrameRef.current)
+        cursorFrameRef.current = 0
+      }
+      setCursor(null)
+    }
+
+    map.on('zoomend', handleZoom)
+    map.on('mousemove', handleMouseMove)
+    map.on('mouseout', handleMouseOut)
+
+    setZoom(map.getZoom())
+    setMapReady(true)
+
+    const resizeObserver = new ResizeObserver(() => {
+      window.requestAnimationFrame(() => {
+        if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
+      })
+    })
+    resizeObserver.observe(mapNodeRef.current)
+
+    return () => {
+      resizeObserver.disconnect()
+      if (cursorFrameRef.current) {
+        window.cancelAnimationFrame(cursorFrameRef.current)
+      }
+      cursorFrameRef.current = 0
+      map.off()
+      map.remove()
+      mapRef.current = null
+      heImageLayerRef.current = null
+      ihcImageLayerRef.current = null
+      annotationLayerRefs.current = {}
+      annotationRendererRefs.current = {}
+      setMapReady(false)
+    }
+  }, [])
+
+  // White light-box base so two semi-transparent images do not darken each
+  // other into mud.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    const bounds = imageBounds(referenceImage)
+    if (!bounds) return undefined
+
+    const rect = L.rectangle(bounds, {
+      pane: 'overlayBasePane',
+      stroke: false,
+      fillColor: '#f7f6f2',
+      fillOpacity: 1,
+      interactive: false,
+    })
+    rect.addTo(map)
+    return () => {
+      if (map.hasLayer(rect)) map.removeLayer(rect)
+    }
+  }, [mapReady, referenceImage?.url, referenceImage?.width, referenceImage?.height])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+
+    if (heImageLayerRef.current) {
+      map.removeLayer(heImageLayerRef.current)
+      heImageLayerRef.current = null
+    }
+    if (!heImage?.url) {
+      setImageStates((current) => ({ ...current, he: { url: null, state: 'empty' } }))
+      return undefined
+    }
+
+    setImageStates((current) => ({
+      ...current,
+      he: { url: heImage.url, state: 'loading' },
+    }))
+    const bounds = imageBounds(heImage)
+    const layer = L.imageOverlay(heImage.url, bounds, {
+      pane: OVERLAY_IMAGE_PANES.he,
+      interactive: false,
+      opacity: heOpacity,
+      className: 'overlay-image overlay-image--he',
+      alt: heImageFile?.name || 'HE 图像',
+    })
+    layer.on('load', () => {
+      if (heImageLayerRef.current === layer) {
+        setImageStates((current) => ({
+          ...current,
+          he: { url: heImage.url, state: 'ready' },
+        }))
+      }
+    })
+    layer.on('error', () => {
+      if (heImageLayerRef.current === layer) {
+        setImageStates((current) => ({
+          ...current,
+          he: { url: heImage.url, state: 'error' },
+        }))
+      }
+    })
+    layer.addTo(map)
+    heImageLayerRef.current = layer
+
+    return () => {
+      if (heImageLayerRef.current === layer) heImageLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+    // heOpacity is applied by the setOpacity effect below so changing a slider
+    // never reloads the TIFF.
+  }, [mapReady, heImage?.url, heImage?.width, heImage?.height, heImageFile?.name])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+
+    if (ihcImageLayerRef.current) {
+      map.removeLayer(ihcImageLayerRef.current)
+      ihcImageLayerRef.current = null
+    }
+    if (!ihcImage?.url) {
+      setImageStates((current) => ({
+        ...current,
+        ihc: { url: null, state: 'empty' },
+      }))
+      return undefined
+    }
+
+    setImageStates((current) => ({
+      ...current,
+      ihc: { url: ihcImage.url, state: 'loading' },
+    }))
+    const bounds = imageBounds(ihcImage)
+    const layer = L.imageOverlay(ihcImage.url, bounds, {
+      pane: OVERLAY_IMAGE_PANES.ihc,
+      interactive: false,
+      opacity: ihcOpacity,
+      className: 'overlay-image overlay-image--ihc',
+      alt: ihcImageFile?.name || 'IHC 图像',
+    })
+    layer.on('load', () => {
+      if (ihcImageLayerRef.current === layer) {
+        setImageStates((current) => ({
+          ...current,
+          ihc: { url: ihcImage.url, state: 'ready' },
+        }))
+      }
+    })
+    layer.on('error', () => {
+      if (ihcImageLayerRef.current === layer) {
+        setImageStates((current) => ({
+          ...current,
+          ihc: { url: ihcImage.url, state: 'error' },
+        }))
+      }
+    })
+    layer.addTo(map)
+    ihcImageLayerRef.current = layer
+
+    return () => {
+      if (ihcImageLayerRef.current === layer) ihcImageLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+  }, [mapReady, ihcImage?.url, ihcImage?.width, ihcImage?.height, ihcImageFile?.name])
+
+  useEffect(() => {
+    heImageLayerRef.current?.setOpacity(heOpacity)
+  }, [heOpacity, mapReady, heImage?.url])
+
+  useEffect(() => {
+    ihcImageLayerRef.current?.setOpacity(ihcOpacity)
+  }, [ihcOpacity, mapReady, ihcImage?.url])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    const bounds = imageBounds(referenceImage)
+    if (!bounds) {
+      map.setMaxBounds(null)
+      return undefined
+    }
+
+    map.setMaxBounds(bounds.pad(0.85))
+    map.fitBounds(bounds, { padding: [12, 12], animate: false })
+    setZoom(map.getZoom())
+    window.requestAnimationFrame(() => {
+      if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
+    })
+    return undefined
+  }, [
+    mapReady,
+    referenceImage?.url,
+    referenceImage?.width,
+    referenceImage?.height,
+    fitNonce,
+  ])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+
+    const removeExistingLayers = () => {
+      Object.entries(annotationLayerRefs.current).forEach(([key, layer]) => {
+        if (layer && map.hasLayer(layer)) map.removeLayer(layer)
+        annotationLayerRefs.current[key] = null
+      })
+    }
+
+    removeExistingLayers()
+    if (!referenceImage?.url) return removeExistingLayers
+
+    annotationLayers.forEach((layer) => {
+      if (!layer.visible || !layer.file?.geojson) return
+      const palette = ANNOTATION_META[layer.key] || ANNOTATION_META.ihc
+      const paneId = LAYER_PANE_IDS[layer.key] || LAYER_PANE_IDS.ihc
+      let renderer = annotationRendererRefs.current[layer.key]
+      if (!renderer) {
+        renderer = L.svg({ pane: paneId, padding: 1.2 })
+        renderer.addTo(map)
+        annotationRendererRefs.current[layer.key] = renderer
+      }
+      const geo = L.geoJSON(
+        toLeafletGeoJSON(layer.file.geojson, {
+          imageHeight: heightFor(layer.key),
+        }),
+        {
+          pane: paneId,
+          renderer,
+          interactive: false,
+          className: 'annotation-path',
+          style: () => ({
+            color: palette.stroke,
+            weight: palette.weight,
+            opacity: 0.96,
+            fillColor: palette.fill,
+            fillOpacity: palette.fillOpacity,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }),
+          pointToLayer: (_feature, latlng) =>
+            L.circleMarker(latlng, {
+              pane: paneId,
+              renderer,
+              radius: 4.5,
+              color: palette.dot,
+              weight: 1.5,
+              opacity: 1,
+              fillColor: palette.fill,
+              fillOpacity: 0.88,
+              interactive: false,
+              className: 'annotation-path',
+            }),
+        },
+      )
+      geo.addTo(map)
+      annotationLayerRefs.current[layer.key] = geo
+    })
+
+    return removeExistingLayers
+  }, [
+    mapReady,
+    referenceImage?.url,
+    heAnnotationHeight,
+    ihcImage?.height,
+    layerDataSignature,
+    annotationLayers,
+  ])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+
+    const applyOffsets = () => {
+      const scale = map.options.crs.scale(map.getZoom())
+      ;['he', 'ihc'].forEach((side) => {
+        const pane = map.getPane(LAYER_PANE_IDS[side])
+        if (!pane) return
+        const offset = annotationOffsets[side] || EMPTY_OFFSET
+        pane.style.transform = `translate3d(${offset.x * scale}px, ${
+          offset.y * scale
+        }px, 0)`
+      })
+    }
+
+    applyOffsets()
+    map.on('zoom', applyOffsets)
+    map.on('zoomend', applyOffsets)
+
+    return () => {
+      map.off('zoom', applyOffsets)
+      map.off('zoomend', applyOffsets)
+    }
+  }, [mapReady, annotationOffsets])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    const pane = map.getPane(OVERLAY_IMAGE_PANES.ihc)
+    if (!pane) return undefined
+
+    const applyImageOffset = () => {
+      const scale = map.options.crs.scale(map.getZoom())
+      pane.style.transform = `translate3d(${imageOffset.x * scale}px, ${
+        imageOffset.y * scale
+      }px, 0)`
+    }
+
+    applyImageOffset()
+    map.on('zoom', applyImageOffset)
+    map.on('zoomend', applyImageOffset)
+
+    return () => {
+      map.off('zoom', applyImageOffset)
+      map.off('zoomend', applyImageOffset)
+    }
+  }, [mapReady, imageOffset])
+
+  const fitView = useCallback(() => {
+    const map = mapRef.current
+    const bounds = imageBounds(referenceImage)
+    if (!map || !bounds) return
+    map.fitBounds(bounds, { padding: [12, 12], animate: true, duration: 0.25 })
+  }, [referenceImage])
+
+  const zoomPercent = useMemo(() => Math.round(2 ** zoom * 100), [zoom])
+  const loading = heLoading || ihcLoading || heState === 'loading' || ihcState === 'loading'
+  const hasAnyImage = Boolean(heImage?.url || ihcImage?.url)
+  const missingSides = [
+    heImage?.url ? null : 'HE',
+    ihcImage?.url ? null : 'IHC',
+  ].filter(Boolean)
+
+  const opacityRows = [
+    { side: 'he', value: Math.round(heOpacity * 100), disabled: !heImage?.url },
+    { side: 'ihc', value: Math.round(ihcOpacity * 100), disabled: !ihcImage?.url },
+  ]
+
+  return (
+    <section
+      aria-label="HE / IHC 叠加对比视图"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[#38475d] bg-[#2d2d2d] shadow-panel"
+    >
+      <header className="flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-[#3b4554] bg-[linear-gradient(180deg,#303134,#2b2c2f)] px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#8f7bd4]/30 bg-[linear-gradient(135deg,rgba(255,111,145,0.22),rgba(101,230,178,0.22))] font-mono text-[9px] font-semibold tracking-[0.02em] text-[#e6dcff]">
+            OVR
+          </span>
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="whitespace-nowrap text-[12.5px] font-semibold text-[#e8ebef]">
+                HE + IHC 叠加对比
+              </span>
+              <span className="hidden h-2.5 w-px bg-[#484c54] sm:block" />
+              <span className="hidden whitespace-nowrap font-mono text-[8.5px] uppercase tracking-[0.12em] text-[#7c8590] sm:block">
+                Registration
+              </span>
+            </div>
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[9.5px] text-[#858e99]">
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${IMAGE_META.he.dotClass}`} />
+              <span className="max-w-[34%] truncate" title={heImageFile?.name || '未加载'}>
+                {heImageFile?.name || 'HE 缺失'}
+              </span>
+              <span className="text-[#5d6673]">+</span>
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${IMAGE_META.ihc.dotClass}`} />
+              <span className="max-w-[34%] truncate" title={ihcImageFile?.name || '未加载'}>
+                {ihcImageFile?.name || 'IHC 缺失'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={fitView}
+            disabled={!hasAnyImage}
+            title="适配视图（缩放至整张切片）"
+            aria-label="适配视图"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#41464e] bg-[#2c2e33] text-[#8e98a5] transition-colors hover:border-[#53627a] hover:bg-[#343942] hover:text-[#c7d4e8] disabled:cursor-default disabled:opacity-40"
+          >
+            <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+        </div>
+      </header>
+
+      <div
+        className={`viewer-map relative min-h-0 flex-1 overflow-hidden ${
+          !hasAnyImage || anyImageError ? 'no-image' : ''
+        }`}
+      >
+        <div
+          ref={mapNodeRef}
+          role="application"
+          aria-label="HE / IHC 叠加交互式切片查看器"
+          className="absolute inset-0"
+        />
+
+        {loading && !anyImageError && (
+          <div className="pointer-events-none absolute left-1/2 top-1/2 z-[640] flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-md border border-[#3a4554] bg-[#1d2127]/92 px-3 py-2 text-[10px] text-[#adbbce] shadow-lg backdrop-blur-sm">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#7ea8f5]" />
+            正在解码并合成切片
+          </div>
+        )}
+
+        {!hasAnyImage && !heLoading && !ihcLoading && (
+          <div className="absolute inset-0 z-[650] flex items-center justify-center bg-[#181a1d]/78 p-6 backdrop-blur-[1.5px]">
+            <div className="max-w-[310px] text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#3e4858] bg-[#252b33] shadow-[0_12px_32px_rgba(0,0,0,0.25)]">
+                <ImageOff className="h-6 w-6 text-[#7e93b4]" strokeWidth={1.45} />
+              </div>
+              <h3 className="mt-4 text-[13px] font-medium text-[#d9dee5]">
+                当前切片组没有可叠加的图像
+              </h3>
+              <p className="mt-2 text-[10.5px] leading-5 text-[#7f8895]">
+                叠加视图需要 HE 或 IHC 图像。请切换切片组或重新导入数据。
+              </p>
+            </div>
+          </div>
+        )}
+
+        {hasAnyImage && !anyImageError && (
+          <div className="absolute left-3 top-3 z-[680] w-[224px] rounded-lg border border-[#3d4654]/90 bg-[#1d2127]/92 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur-md">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[9px] uppercase tracking-[0.1em] text-[#8490a0]">
+                <Layers3 className="h-3 w-3" strokeWidth={1.7} />
+                叠加强度
+              </span>
+              <span className="font-mono text-[8px] text-[#5f6b7a]">
+                {missingSides.length ? `缺少 ${missingSides.join(' / ')}` : 'HE × IHC'}
+              </span>
+            </div>
+            {opacityRows.map(({ side, value, disabled }) => {
+              const meta = IMAGE_META[side]
+              return (
+                <label key={side} className="mt-2 block">
+                  <span className="flex items-center justify-between text-[9.5px]">
+                    <span className="flex items-center gap-1.5">
+                      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                      <span className={disabled ? 'text-[#6d7681]' : 'text-[#c3ccd8]'}>
+                        {meta.label}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[#8e9aab]">{value}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={value}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      onOpacityChange?.(side, Number(event.target.value) / 100)
+                    }
+                    aria-label={`${meta.label}不透明度`}
+                    className="opacity-slider mt-1.5 disabled:cursor-not-allowed disabled:opacity-40"
+                    style={{
+                      '--thumb-color': meta.accent,
+                      background: sliderBackground(value, meta.track),
+                    }}
+                  />
+                </label>
+              )
+            })}
+            <p className="mt-2 text-[8.5px] leading-3.5 text-[#677282]">
+              拖动滑块对比形态差异；位置用上方“图像 / 标测”与方向键调整。
+            </p>
+          </div>
+        )}
+
+        {hasAnyImage && !anyImageError && (
+          <div
+            className={`pointer-events-auto absolute right-3 top-3 z-[680] flex items-center gap-2 rounded-md border px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.26)] backdrop-blur-md ${
+              activeTarget === 'image'
+                ? 'border-[#385b84]/80 bg-[#17212b]/92'
+                : 'border-[#315b4d]/80 bg-[#17241f]/90'
+            }`}
+          >
+            <Move3d
+              className={`h-3.5 w-3.5 ${
+                activeTarget === 'image' ? 'text-[#78b8f0]' : 'text-[#70d8b0]'
+              }`}
+              strokeWidth={1.7}
+            />
+            <span className="text-[9px] font-medium tracking-[0.03em] text-[#9bb1c4]">
+              {activeTarget === 'image' ? 'IHC 图像偏移' : 'IHC 标测偏移'}
+            </span>
+            <span className="ml-0.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[#d2e4e0]">
+              <span>X {formatSigned(activeOffset.x)}</span>
+              <span className="h-2.5 w-px bg-white/10" />
+              <span>Y {formatSigned(activeOffset.y)}</span>
+            </span>
+            {(activeOffset.x !== 0 || activeOffset.y !== 0) && (
+              <button
+                type="button"
+                onClick={onResetOffset}
+                title="将当前偏移归零"
+                aria-label="将当前偏移归零"
+                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-[#8ca6b9] transition-colors hover:bg-white/[0.07] hover:text-[#d4ebe1]"
+              >
+                <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {annotationError && hasAnyImage && !anyImageError && (
+          <div className="absolute bottom-16 left-3 z-[680] flex max-w-[300px] items-start gap-2 rounded-md border border-[#6a5131]/80 bg-[#2b241a]/92 px-2.5 py-2 text-[9.5px] leading-4 text-[#d6b27c] shadow-md backdrop-blur-md">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="line-clamp-2">标测加载失败：{annotationError}</span>
+          </div>
+        )}
+
+        {layerDetails.length > 0 && hasAnyImage && !anyImageError && (
+          <div className="absolute bottom-3 left-3 z-[680] flex max-w-[calc(100%-96px)] flex-wrap items-center gap-1.5">
+            {layerDetails.map((layer) => {
+              const palette = ANNOTATION_META[layer.key] || ANNOTATION_META.ihc
+              return (
+                <button
+                  key={layer.key}
+                  type="button"
+                  onClick={() => onToggleAnnotationLayer?.(layer.key)}
+                  title={
+                    layer.error ||
+                    `${layer.visible ? '隐藏' : '显示'} ${palette.label} GeoJSON${
+                      layer.file?.name ? `：${layer.file.name}` : ''
+                    }`
+                  }
+                  className={`pointer-events-auto flex h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] shadow-md backdrop-blur-md transition-opacity ${
+                    layer.visible
+                      ? palette.chip
+                      : 'border-white/[0.08] bg-[#1a1d20]/78 text-[#65707c] opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      layer.visible ? palette.dotClass : 'bg-[#555d66]'
+                    }`}
+                  />
+                  <span>{palette.label}</span>
+                  {layer.loading ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : layer.error ? (
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                  ) : (
+                    <span className="opacity-80">{layer.featureCount}</span>
+                  )}
+                  {!layer.visible && <EyeOff className="h-2.5 w-2.5" />}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {anyImageError && (
+          <div className="pointer-events-none absolute inset-0 z-[650] flex items-center justify-center bg-[#181a1d]/78 p-6 backdrop-blur-[1.5px]">
+            <div className="max-w-[320px] text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#3e4858] bg-[#252b33] shadow-[0_12px_32px_rgba(0,0,0,0.25)]">
+                <AlertTriangle className="h-6 w-6 text-[#d8ad63]" strokeWidth={1.45} />
+              </div>
+              <h3 className="mt-4 text-[13px] font-medium text-[#d9dee5]">
+                叠加图像加载失败
+              </h3>
+              <p className="mt-2 text-[10.5px] leading-5 text-[#7f8895]">
+                {heError || ihcError || '请确认 TIFF 文件未损坏，然后重新导入。'}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <footer className="flex h-[30px] shrink-0 items-center justify-between gap-2 border-t border-[#3b4554] bg-[#28292c] px-3 font-mono text-[8.5px] text-[#6f7781]">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="whitespace-nowrap">
+            {referenceImage
+              ? `HE ${heImage ? '✓' : '—'} · IHC ${ihcImage ? '✓' : '—'}`
+              : '— × — px'}
+          </span>
+          {layerDetails.length > 0 && (
+            <span className="flex items-center gap-1 text-[#788896]">
+              <Layers3 className="h-2.5 w-2.5" />
+              {activeLayerCount} / {layerDetails.length} 标测
+            </span>
+          )}
+          <span className="hidden whitespace-nowrap text-[#5f6874] md:inline">
+            HE {Math.round(heOpacity * 100)}% · IHC {Math.round(ihcOpacity * 100)}%
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="hidden whitespace-nowrap sm:inline">
+            X {cursor ? formatCoordinate(cursor.x) : '—'} &nbsp; Y{' '}
+            {cursor ? formatCoordinate(cursor.y) : '—'}
+          </span>
+          <span className="whitespace-nowrap text-[#8b95a2]">{zoomPercent}%</span>
+        </div>
+      </footer>
+    </section>
+  )
+}
+
+export default memo(OverlayViewer)

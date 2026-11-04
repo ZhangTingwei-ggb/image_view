@@ -35,6 +35,7 @@ export default function CaseStrip({
   onToggleAnchorMode,
   onFinishAnchor,
   onCancelAnchor,
+  anchorsDisabled = false,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
@@ -162,11 +163,13 @@ export default function CaseStrip({
             <button
               type="button"
               onClick={onToggleAnchorMode}
-              disabled={!complete}
+              disabled={!complete || anchorsDisabled}
               title={
-                complete
-                  ? '锚点配准：在任一切片放置锚点，再拖动另一侧锚点对齐'
-                  : '需要同时具备 HE 与 IHC 切片才能使用锚点配准'
+                anchorsDisabled
+                  ? '叠加视图不支持锚点配准，请切换到 2 View'
+                  : complete
+                    ? '锚点配准：在任一切片放置锚点，再拖动另一侧锚点对齐'
+                    : '需要同时具备 HE 与 IHC 切片才能使用锚点配准'
               }
               className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
                 anchorMode

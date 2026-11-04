@@ -307,3 +307,52 @@ input:focus-visible,
   font-size: 10px;
   line-height: 1;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Overlay opacity sliders                                                    */
+/* -------------------------------------------------------------------------- */
+
+.opacity-slider {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.opacity-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 9999px;
+  background: var(--thumb-color, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.opacity-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 9999px;
+  background: var(--thumb-color, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.opacity-slider::-moz-range-track {
+  background: transparent;
+}
+
+.opacity-slider:disabled {
+  cursor: not-allowed;
+}
+
+/* The shared slice-image fade-in animation fills opacity with 1, which would
+   override the per-layer opacity set by the overlay sliders. Overlay images are
+   composited explicitly, so they must not run that animation. */
+.overlay-image {
+  animation: none;
+  will-change: opacity;
+}
