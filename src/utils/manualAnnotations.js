@@ -1,0 +1,222 @@
+import { createRegionId, subtractGeometry, unionGeometries } from './annotations'
+
+export const EMPTY_GROUP_ANNOTATIONS = Object.freeze({
+  region: null,
+  grades: {},
+})
+
+const HISTORY_LIMIT = 40
+
+function cloneValue(value) {
+  return typeof structuredClone === 'function'
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value))
+}
+
+function cloneGroup(group) {
+  return {
+    region: cloneValue(group.region || null),
+    grades: { ...(group.grades || {}) },
+  }
+}
+
+function ensureGroup(state, groupId) {
+  return state.byGroup[groupId] || EMPTY_GROUP_ANNOTATIONS
+}
+
+/** Merge legacy { regions: [] } payloads into one geometry. */
+function normalizeHydratePayload(payload) {
+  if (!payload) return null
+  if (payload.region) {
+    return { region: payload.region, grades: payload.grades || {} }
+  }
+  const legacy = Array.isArray(payload.regions) ? payload.regions : []
+  if (!legacy.length) {
+    return { region: null, grades: payload.grades || {} }
+  }
+  let region = null
+  legacy.forEach((regionlike) => {
+    region = unionGeometries(region, regionlike?.geometry || regionlike)
+  })
+  return { region, grades: payload.grades || {} }
+}
+
+function pushHistory(state, groupId) {
+  const current = ensureGroup(state, groupId)
+  const history = state.history[groupId] || { past: [], future: [] }
+  const past = [...history.past, cloneGroup(current)].slice(-HISTORY_LIMIT)
+  return {
+    ...state.history,
+    [groupId]: { past, future: [] },
+  }
+}
+
+export function manualAnnotationsReducer(state, action) {
+  switch (action.type) {
+    case 'reset':
+      return { byGroup: {}, history: {} }
+
+    case 'hydrate': {
+      const { groupId, payload } = action
+      if (!groupId || state.byGroup[groupId]) return state
+      const normalized = normalizeHydratePayload(payload)
+      if (!normalized) return state
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: {
+            region: normalized.region,
+            grades: normalized.grades,
+          },
+        },
+      }
+    }
+
+    case 'add-region': {
+      const { groupId, geometry, tool } = action
+      if (!groupId || !geometry) return state
+      const current = ensureGroup(state, groupId)
+      // Lasso / brush always merge into the single manual region layer.
+      const region = unionGeometries(current.region, geometry)
+      if (!region) return state
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, region },
+        },
+        history,
+      }
+    }
+
+    case 'erase-regions': {
+      const { groupId, geometry } = action
+      if (!groupId || !geometry) return state
+      const current = ensureGroup(state, groupId)
+      if (!current.region) return state
+
+      const region = subtractGeometry(current.region, geometry)
+      if (!region) {
+        const history = pushHistory(state, groupId)
+        return {
+          ...state,
+          byGroup: {
+            ...state.byGroup,
+            [groupId]: { ...current, region: null },
+          },
+          history,
+        }
+      }
+      if (region === current.region) return state
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, region },
+        },
+        history,
+      }
+    }
+
+    case 'grade-start': {
+      const { groupId } = action
+      if (!groupId) return state
+      return { ...state, history: pushHistory(state, groupId) }
+    }
+
+    case 'grade': {
+      const { groupId, keys = [], grade } = action
+      if (!groupId || !keys.length) return state
+      const current = ensureGroup(state, groupId)
+      const grades = { ...current.grades }
+      let changed = false
+      keys.forEach((key) => {
+        if (!key) return
+        if (grade) {
+          if (grades[key] !== grade) {
+            grades[key] = grade
+            changed = true
+          }
+        } else if (Object.prototype.hasOwnProperty.call(grades, key)) {
+          delete grades[key]
+          changed = true
+        }
+      })
+      if (!changed) return state
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, grades },
+        },
+      }
+    }
+
+    case 'undo': {
+      const { groupId } = action
+      const history = state.history[groupId]
+      if (!groupId || !history?.past.length) return state
+      const previous = history.past[history.past.length - 1]
+      const current = ensureGroup(state, groupId)
+      return {
+        ...state,
+        byGroup: { ...state.byGroup, [groupId]: cloneGroup(previous) },
+        history: {
+          ...state.history,
+          [groupId]: {
+            past: history.past.slice(0, -1),
+            future: [cloneGroup(current), ...history.future].slice(0, HISTORY_LIMIT),
+          },
+        },
+      }
+    }
+
+    case 'redo': {
+      const { groupId } = action
+      const history = state.history[groupId]
+      if (!groupId || !history?.future.length) return state
+      const next = history.future[0]
+      const current = ensureGroup(state, groupId)
+      return {
+        ...state,
+        byGroup: { ...state.byGroup, [groupId]: cloneGroup(next) },
+        history: {
+          ...state.history,
+          [groupId]: {
+            past: [...history.past, cloneGroup(current)].slice(-HISTORY_LIMIT),
+            future: history.future.slice(1),
+          },
+        },
+      }
+    }
+
+    case 'clear-group': {
+      const { groupId } = action
+      if (!groupId) return state
+      const current = ensureGroup(state, groupId)
+      if (!current.region && !Object.keys(current.grades).length) {
+        return state
+      }
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { region: null, grades: {} },
+        },
+        history,
+      }
+    }
+
+    default:
+      return state
+  }
+}
+
+export function getGroupAnnotations(state, groupId) {
+  if (!groupId) return EMPTY_GROUP_ANNOTATIONS
+  return state.byGroup[groupId] || EMPTY_GROUP_ANNOTATIONS
+}

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { UploadCloud } from 'lucide-react'
 import TopBar from './components/TopBar'
+import HelpDialog from './components/HelpDialog'
 import Sidebar from './components/Sidebar'
 import CaseStrip from './components/CaseStrip'
 import SliceViewer from './components/SliceViewer'
 import OverlayViewer from './components/OverlayViewer'
+import AnnotationBar from './components/AnnotationBar'
 import ToastViewport from './components/ToastViewport'
 import ImportOverlay from './components/ImportOverlay'
 import ImportSourcesDialog from './components/ImportSourcesDialog'
@@ -21,6 +23,23 @@ import {
   downloadGeoJSON,
   getRegisteredFileName,
 } from './utils/geojson'
+import {
+  applyGradesToFeatureCollection,
+  buildFeatureKeys,
+  buildManualAnnotationCollection,
+  GRADE_ORDER,
+  isPositiveClassification,
+} from './utils/annotations'
+import {
+  getGroupAnnotations,
+  manualAnnotationsReducer,
+} from './utils/manualAnnotations'
+import {
+  getDatasetStorageKey,
+  getGroupStorageKey,
+  loadGroupAnnotation,
+  saveGroupAnnotation,
+} from './utils/annotationStore'
 import {
   collectDroppedEntries,
   splitEntriesByRole,
@@ -113,9 +132,28 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false)
   const [toasts, setToasts] = useState([])
   const [viewLayout, setViewLayout] = useState('split')
+  const [topBarState, setTopBarState] = useState('full')
+  const [sidebarState, setSidebarState] = useState('full')
+  const handleCycleTopBar = useCallback(() => {
+    setTopBarState((value) => (value === 'full' ? 'compact' : 'full'))
+  }, [])
+  const handleCycleSidebar = useCallback(() => {
+    setSidebarState((value) => (value === 'full' ? 'compact' : 'full'))
+  }, [])
   const [overlayOpacity, setOverlayOpacity] = useState({ he: 1, ihc: 0.5 })
+  const [annotationFillOpacity, setAnnotationFillOpacity] = useState(0)
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
+  const [annotationMode, setAnnotationMode] = useState(false)
+  const [annotationTool, setAnnotationTool] = useState('pointer')
+  const [brushRadius, setBrushRadius] = useState(24)
+  const [activeGrade, setActiveGrade] = useState('negative')
+  const [showGrades, setShowGrades] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [manualState, dispatchManual] = useReducer(manualAnnotationsReducer, {
+    byGroup: {},
+    history: {},
+  })
   const [imageCache, setImageCache] = useState({})
   const [geojsonCache, setGeojsonCache] = useState({})
 
@@ -191,6 +229,45 @@ export default function App() {
         ? getRegisteredFileName(ihcAnnotationDescriptor.name)
         : '',
     [ihcAnnotationDescriptor],
+  )
+
+  const selectedAnnotations = getGroupAnnotations(manualState, selectedGroupId)
+  const manualRegion = selectedAnnotations.region
+  const manualRegionList = manualRegion
+    ? [{ id: 'manual-region', geometry: manualRegion }]
+    : []
+  const manualGrades = selectedAnnotations.grades
+  const gradedCount = Object.keys(manualGrades).length
+  const ihcFeatures = currentGeojsonData?.features || null
+  const ihcFeatureKeys = useMemo(
+    () => (ihcFeatures ? buildFeatureKeys(ihcFeatures) : []),
+    [ihcFeatures],
+  )
+  // Imported IHC geojson positive cells (IHC: Positive / HE: Positive) feed
+  // the grade layer as default strong/red until the user overrides them.
+  const autoGrades = useMemo(() => {
+    const map = {}
+    if (!ihcFeatures) return map
+    ihcFeatures.forEach((feature, index) => {
+      if (isPositiveClassification(feature)) {
+        map[ihcFeatureKeys[index]] = 'strong'
+      }
+    })
+    return map
+  }, [ihcFeatures, ihcFeatureKeys])
+  const groupHistory = selectedGroupId
+    ? manualState.history[selectedGroupId]
+    : null
+  const canUndo = Boolean(groupHistory?.past?.length)
+  const canRedo = Boolean(groupHistory?.future?.length)
+  const canGrade = Boolean(currentGeojsonData && ihcFeatureKeys.length)
+  const datasetStorageKey = useMemo(
+    () => getDatasetStorageKey(dataset),
+    [dataset],
+  )
+  const groupStorageKey = useMemo(
+    () => getGroupStorageKey(selectedGroup),
+    [selectedGroup],
   )
 
   const heViewAnnotations = useMemo(
@@ -469,7 +546,7 @@ export default function App() {
   }, [])
 
   const handleChangeViewLayout = useCallback((next) => {
-    if (next !== 'split' && next !== 'overlay') return
+    if (!['split', 'overlay', 'ihc-focus', 'he-focus'].includes(next)) return
     setViewLayout(next)
     // Anchors only make sense between two separate maps.
     setAnchorMode(false)
@@ -487,7 +564,15 @@ export default function App() {
     }))
   }, [])
 
+  const handleChangeAnnotationFillOpacity = useCallback((value) => {
+    const numeric = Number(value)
+    if (!Number.isFinite(numeric)) return
+    setAnnotationFillOpacity(Math.min(1, Math.max(0, numeric)))
+  }, [])
+
   const handleToggleAnchorMode = useCallback(() => {
+    setAnnotationMode(false)
+    setAnnotationTool('pointer')
     setAnchorMode((current) => !current)
     setAnchorPair(null)
   }, [])
@@ -546,6 +631,157 @@ export default function App() {
     }))
   }, [effectiveAlignTarget, selectedGroupId])
 
+  const handleToggleAnnotationMode = useCallback(() => {
+    setAnnotationMode((current) => {
+      if (!current) {
+        setAnnotationTool('pointer')
+        setAnchorMode(false)
+        setAnchorPair(null)
+      }
+      return !current
+    })
+  }, [])
+
+  const handleSelectAnnotationTool = useCallback((tool) => {
+    setAnnotationTool(tool)
+    if (tool === 'cell') setShowGrades(true)
+  }, [])
+
+  const handleSelectGrade = useCallback((gradeKey) => {
+    setActiveGrade(gradeKey)
+    setShowGrades(true)
+  }, [])
+
+  const handleAddRegion = useCallback(
+    (geometry, meta) => {
+      if (!selectedGroupId) return
+      dispatchManual({
+        type: 'add-region',
+        groupId: selectedGroupId,
+        geometry,
+        tool: meta?.tool,
+      })
+    },
+    [selectedGroupId],
+  )
+
+  const handleEraseRegion = useCallback(
+    (geometry) => {
+      if (!selectedGroupId) return
+      dispatchManual({
+        type: 'erase-regions',
+        groupId: selectedGroupId,
+        geometry,
+      })
+    },
+    [selectedGroupId],
+  )
+
+  const handleGradeStart = useCallback(() => {
+    if (!selectedGroupId) return
+    dispatchManual({ type: 'grade-start', groupId: selectedGroupId })
+  }, [selectedGroupId])
+
+  const handleGradeCells = useCallback(
+    (keys, grade) => {
+      if (!selectedGroupId) return
+      dispatchManual({
+        type: 'grade',
+        groupId: selectedGroupId,
+        keys,
+        grade,
+      })
+    },
+    [selectedGroupId],
+  )
+
+  const handleUndoAnnotations = useCallback(() => {
+    if (!selectedGroupId) return
+    dispatchManual({ type: 'undo', groupId: selectedGroupId })
+  }, [selectedGroupId])
+
+  const handleRedoAnnotations = useCallback(() => {
+    if (!selectedGroupId) return
+    dispatchManual({ type: 'redo', groupId: selectedGroupId })
+  }, [selectedGroupId])
+
+  const handleClearAnnotations = useCallback(() => {
+    if (!selectedGroupId) return
+    dispatchManual({ type: 'clear-group', groupId: selectedGroupId })
+  }, [selectedGroupId])
+
+  const handleExportRegions = useCallback(() => {
+    if (!selectedGroup || !manualRegion) {
+      pushToast('当前切片组没有手动画的肿瘤区域', 'warning')
+      return
+    }
+    const baseName = ihcAnnotationDescriptor?.name
+      ? ihcAnnotationDescriptor.name.replace(/\.(geojson|json)$/i, '')
+      : (selectedGroup.label || 'annotations').replace(/[\\/:*?"<>|]/g, '_')
+    try {
+      const name = downloadGeoJSON(
+        buildManualAnnotationCollection(manualRegion, baseName),
+        `${baseName}_annotations.geojson`,
+        annotationOffset.x,
+        annotationOffset.y,
+        { applyRegisteredSuffix: false },
+      )
+      pushToast(
+        '手动区域已导出',
+        'success',
+        `${name} · 1 个手动区域，已应用标测偏移`,
+      )
+    } catch (error) {
+      pushToast(
+        '导出区域失败',
+        'error',
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+  }, [
+    annotationOffset.x,
+    annotationOffset.y,
+    manualRegion,
+    ihcAnnotationDescriptor,
+    pushToast,
+    selectedGroup,
+  ])
+
+  const annotationEditing = useMemo(
+    () => ({
+      active: annotationMode,
+      tool: annotationTool,
+      brushRadius,
+      activeGrade,
+      offset: annotationOffset,
+      regions: manualRegionList,
+      grades: manualGrades,
+      autoGrades,
+      featureKeys: ihcFeatureKeys,
+      showGrades,
+      onAddRegion: handleAddRegion,
+      onEraseRegion: handleEraseRegion,
+      onGradeStart: handleGradeStart,
+      onGrade: handleGradeCells,
+    }),
+    [
+      activeGrade,
+      annotationMode,
+      annotationTool,
+      brushRadius,
+      handleAddRegion,
+      handleEraseRegion,
+      handleGradeCells,
+      handleGradeStart,
+      ihcFeatureKeys,
+      manualGrades,
+      manualRegionList,
+      annotationOffset,
+      autoGrades,
+      showGrades,
+    ],
+  )
+
   const nudgeOffset = useCallback(
     (deltaX, deltaY) => {
       if (!selectedGroupId) return
@@ -577,6 +813,27 @@ export default function App() {
     const handleKeyDown = (event) => {
       if (isImporting) return
       if (isEditableTarget(event.target)) return
+
+      if (annotationMode) {
+        const modifier = event.ctrlKey || event.metaKey
+        if (modifier && event.key.toLowerCase() === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) handleRedoAnnotations()
+          else handleUndoAnnotations()
+          return
+        }
+        if (
+          annotationTool === 'cell' &&
+          !modifier &&
+          !event.altKey &&
+          ['1', '2', '3', '4'].includes(event.key)
+        ) {
+          event.preventDefault()
+          handleSelectGrade(GRADE_ORDER[Number(event.key) - 1])
+          return
+        }
+      }
+
       if (anchorMode) {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -598,13 +855,58 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
     anchorMode,
+    annotationMode,
+    annotationTool,
     cancelAnchor,
     currentGeojsonData,
     effectiveAlignTarget,
+    handleRedoAnnotations,
+    handleSelectGrade,
+    handleUndoAnnotations,
     isImporting,
     nudgeOffset,
     selectedGroup?.ihc,
   ])
+
+  // Restore hand-drawn annotations for the selected slice group.
+  useEffect(() => {
+    if (!selectedGroupId || !datasetStorageKey || !groupStorageKey) return
+    if (manualState.byGroup[selectedGroupId]) return
+    let cancelled = false
+    loadGroupAnnotation(datasetStorageKey, groupStorageKey).then((payload) => {
+      if (cancelled || !payload) return
+      dispatchManual({
+        type: 'hydrate',
+        groupId: selectedGroupId,
+        payload,
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    datasetStorageKey,
+    groupStorageKey,
+    manualState.byGroup,
+    selectedGroupId,
+  ])
+
+  // Debounced local persistence of regions and cell grades.
+  useEffect(() => {
+    if (!datasetStorageKey) return undefined
+    const timer = window.setTimeout(() => {
+      Object.entries(manualState.byGroup).forEach(([groupId, payload]) => {
+        const group = dataset.groups.find((candidate) => candidate.id === groupId)
+        const key = getGroupStorageKey(group)
+        if (!key) return
+        saveGroupAnnotation(datasetStorageKey, key, {
+          region: payload.region,
+          grades: payload.grades,
+        })
+      })
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [dataset.groups, datasetStorageKey, manualState.byGroup])
 
   const openImportPicker = useCallback(() => {
     if (isImporting) return
@@ -673,6 +975,10 @@ export default function App() {
       setAlignTarget('image')
       setAnchorMode(false)
       setAnchorPair(null)
+      setAnnotationMode(false)
+      setAnnotationTool('pointer')
+      setShowGrades(false)
+      dispatchManual({ type: 'reset' })
       setLayerVisibility(createDefaultLayerVisibility())
       setSourcesDialogOpen(false)
       setSidebarOpen(false)
@@ -860,16 +1166,25 @@ export default function App() {
       return
     }
     try {
+      const graded = applyGradesToFeatureCollection(currentGeojsonData, {
+        keys: ihcFeatureKeys,
+        grades: manualGrades,
+        regions: manualRegionList,
+        autoGrades,
+      })
       const name = downloadGeoJSON(
-        currentGeojsonData,
+        graded,
         resolvedIhcAnnotationFile.name,
         annotationOffset.x,
         annotationOffset.y,
       )
+      const gradeSummary = gradedCount
+        ? ` · ${gradedCount} 个细胞核已手动分级`
+        : ''
       pushToast(
         '配准结果已导出',
         'success',
-        `${name} · 标测偏移 X ${formatSigned(annotationOffset.x)} / Y ${formatSigned(annotationOffset.y)} px`,
+        `${name} · 标测偏移 X ${formatSigned(annotationOffset.x)} / Y ${formatSigned(annotationOffset.y)} px${gradeSummary}`,
       )
     } catch (error) {
       pushToast(
@@ -882,6 +1197,11 @@ export default function App() {
     annotationOffset.x,
     annotationOffset.y,
     currentGeojsonData,
+    gradedCount,
+    ihcFeatureKeys,
+    manualGrades,
+    manualRegionList,
+    autoGrades,
     pushToast,
     resolvedIhcAnnotationFile,
   ])
@@ -902,6 +1222,10 @@ export default function App() {
     setAlignTarget('image')
     setAnchorMode(false)
     setAnchorPair(null)
+    setAnnotationMode(false)
+    setAnnotationTool('pointer')
+    setShowGrades(false)
+    dispatchManual({ type: 'reset' })
     setLayerVisibility(createDefaultLayerVisibility())
     setSidebarOpen(false)
     setFitNonce((value) => value + 1)
@@ -947,6 +1271,9 @@ export default function App() {
         isImporting={isImporting}
         exportFileName={registeredFileName}
         onToggleSidebar={() => setSidebarOpen((value) => !value)}
+        onOpenHelp={() => setHelpOpen(true)}
+        topBarState={topBarState}
+        onCycleTopBar={handleCycleTopBar}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -971,6 +1298,8 @@ export default function App() {
             onImport={openSourcesDialog}
             onRestoreDemo={handleRestoreDemo}
             isImporting={isImporting}
+            sidebarState={sidebarState}
+            onCycleSidebar={handleCycleSidebar}
           />
         </div>
 
@@ -995,8 +1324,37 @@ export default function App() {
                 onToggleAnchorMode={handleToggleAnchorMode}
                 onFinishAnchor={finishAnchor}
                 onCancelAnchor={cancelAnchor}
-                anchorsDisabled={viewLayout === 'overlay'}
+                anchorsDisabled={viewLayout !== 'split' || annotationMode}
+                annotationMode={annotationMode}
+                onToggleAnnotationMode={handleToggleAnnotationMode}
+                manualAnnotationCount={(manualRegion ? 1 : 0) + gradedCount}
               />
+
+              {annotationMode && viewLayout !== 'he-focus' && (
+                <AnnotationBar
+                  tool={annotationTool}
+                  onSelectTool={handleSelectAnnotationTool}
+                  brushRadius={brushRadius}
+                  onBrushRadiusChange={setBrushRadius}
+                  activeGrade={activeGrade}
+                  onSelectGrade={handleSelectGrade}
+                  showGrades={showGrades}
+                  onToggleShowGrades={() => setShowGrades((value) => !value)}
+                  canGrade={canGrade}
+                  annotationFillOpacity={annotationFillOpacity}
+                  onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
+                  regionCount={manualRegion ? 1 : 0}
+                  gradedCount={gradedCount}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={handleUndoAnnotations}
+                  onRedo={handleRedoAnnotations}
+                  onClear={handleClearAnnotations}
+                  onExportRegions={handleExportRegions}
+                  canExportRegions={Boolean(manualRegion)}
+                  onClose={handleToggleAnnotationMode}
+                />
+              )}
 
               {viewLayout === 'overlay' ? (
                 <div className="grid min-h-0 flex-1 gap-3 p-3">
@@ -1014,7 +1372,61 @@ export default function App() {
                     fitNonce={fitNonce}
                     onResetOffset={handleResetOffset}
                     onToggleAnnotationLayer={handleToggleHeViewLayer}
+                    annotation={annotationEditing}
+                    annotationFillOpacity={annotationFillOpacity}
                   />
+                </div>
+              ) : viewLayout === 'ihc-focus' || viewLayout === 'he-focus' ? (
+                <div
+                  className={`grid min-h-0 flex-1 gap-3 p-3 ${
+                    viewLayout === 'ihc-focus' ? 'grid-cols-1' : 'grid-cols-1'
+                  }`}
+                >
+                  {viewLayout === 'ihc-focus' ? (
+                    <SliceViewer
+                      kind="ihc"
+                      viewIndex={2}
+                      imageFile={resolvedIhcFile}
+                      annotationLayers={ihcViewAnnotations}
+                      annotationOffsets={annotationLayerOffsets}
+                      imageOffset={imageOffset}
+                      activeTarget={effectiveAlignTarget}
+                      activeOffset={activeOffset}
+                      fitNonce={fitNonce}
+                      onMapReady={handleRegisterMap}
+                      onViewChange={handleMapViewChange}
+                      onZoomAnim={handleMapZoomAnim}
+                      onResetOffset={handleResetOffset}
+                      onToggleAnnotationLayer={handleToggleIhcViewLayer}
+                      anchorMode={anchorMode}
+                      anchorPair={anchorPair}
+                      onAnchorPlace={handleAnchorPlace}
+                      onAnchorDrag={handleAnchorDrag}
+                      annotation={annotationEditing}
+                      annotationFillOpacity={annotationFillOpacity}
+                    />
+                  ) : (
+                    <SliceViewer
+                      kind="he"
+                      viewIndex={1}
+                      imageFile={resolvedHeFile}
+                      annotationLayers={heViewAnnotations}
+                      annotationOffsets={annotationLayerOffsets}
+                      imageOffset={EMPTY_OFFSET}
+                      fitNonce={fitNonce}
+                      onMapReady={handleRegisterMap}
+                      onViewChange={handleMapViewChange}
+                      onZoomAnim={handleMapZoomAnim}
+                      onResetOffset={NOOP}
+                      onToggleAnnotationLayer={handleToggleHeViewLayer}
+                      anchorMode={anchorMode}
+                      anchorPair={anchorPair}
+                      onAnchorPlace={handleAnchorPlace}
+                      onAnchorDrag={handleAnchorDrag}
+                      annotation={annotationEditing}
+                      annotationFillOpacity={annotationFillOpacity}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 p-3">
@@ -1035,6 +1447,8 @@ export default function App() {
                     anchorPair={anchorPair}
                     onAnchorPlace={handleAnchorPlace}
                     onAnchorDrag={handleAnchorDrag}
+                    annotation={annotationEditing}
+                    annotationFillOpacity={annotationFillOpacity}
                   />
                   <SliceViewer
                     kind="ihc"
@@ -1055,6 +1469,8 @@ export default function App() {
                     anchorPair={anchorPair}
                     onAnchorPlace={handleAnchorPlace}
                     onAnchorDrag={handleAnchorDrag}
+                    annotation={annotationEditing}
+                    annotationFillOpacity={annotationFillOpacity}
                   />
                 </div>
               )}
@@ -1068,6 +1484,8 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
 
       {dragActive && !sourcesDialogOpen && !isImporting && (
         <div className="pointer-events-none fixed inset-0 z-[9100] flex items-center justify-center bg-[#0d1014]/72 p-6 backdrop-blur-[2px]">

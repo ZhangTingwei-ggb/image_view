@@ -1,9 +1,11 @@
 import {
+  CircleHelp,
   Download,
   FolderPlus,
   Link2,
   Loader2,
   PanelLeft,
+  PanelTopClose,
   Unlink,
 } from 'lucide-react'
 
@@ -61,14 +63,20 @@ export default function TopBar({
   isImporting,
   exportFileName,
   onToggleSidebar,
+  onOpenHelp,
+  topBarState = 'full',
+  onCycleTopBar = () => {},
 }) {
+  const compact = topBarState === 'compact'
   const exportTitle = canExport
     ? `下载当前 IHC 配准后的 GeoJSON${exportFileName ? `：${exportFileName}` : ''}`
     : '当前病例没有可导出的 IHC GeoJSON 标注'
 
   return (
-    <header className="relative z-30 flex h-16 shrink-0 items-stretch border-b border-[#354257] bg-[#252629]">
-      <div className="flex shrink-0 items-center gap-2.5 border-r border-[#354257] px-3 sm:gap-3 min-[960px]:w-[300px] min-[960px]:px-4">
+    <header className={`relative z-30 flex shrink-0 items-stretch border-b border-[#354257] bg-[#252629] ${
+      compact ? 'h-11' : 'h-16'
+    }`}>
+      <div className={`flex shrink-0 items-center gap-2.5 border-r border-[#354257] px-3 sm:gap-3 min-[960px]:w-[300px] min-[960px]:px-4 ${compact ? 'py-1' : ''}`}>
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -79,6 +87,7 @@ export default function TopBar({
           <PanelLeft className="h-4 w-4" strokeWidth={1.7} />
         </button>
         <BrandMark />
+        {!compact && (
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
             <span className="text-[15px] font-semibold tracking-[0.02em] text-[#f0f2f5]">
@@ -92,14 +101,17 @@ export default function TopBar({
             HE / IHC 智能切片配准
           </p>
         </div>
+        )}
       </div>
 
       <div className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 2xl:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <span className="hidden text-[10px] uppercase tracking-[0.12em] text-[#717985] xl:inline">
-              视图布局
-            </span>
+            {!compact && (
+              <span className="hidden text-[10px] uppercase tracking-[0.12em] text-[#717985] xl:inline">
+                视图布局
+              </span>
+            )}
             <div
               role="group"
               aria-label="视图布局"
@@ -136,7 +148,7 @@ export default function TopBar({
                     strokeWidth="1.2"
                   />
                 </svg>
-                2 View
+                {!compact && '2 View'}
               </button>
               <button
                 type="button"
@@ -170,7 +182,61 @@ export default function TopBar({
                     strokeWidth="1.2"
                   />
                 </svg>
-                叠加
+                {!compact && '叠加'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout?.('he-focus')}
+                aria-pressed={viewLayout === 'he-focus'}
+                title="只显示 HE 图像"
+                className={`flex h-7 items-center gap-1.5 rounded px-2 text-[11px] transition-colors ${
+                  viewLayout === 'he-focus'
+                    ? 'bg-[#3b4557] text-[#dbe6f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-[#8a919c] hover:text-[#c2ccda]'
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect
+                    x="1.8"
+                    y="1.8"
+                    width="12.4"
+                    height="12.4"
+                    rx="2"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                  />
+                  <circle cx="8" cy="7.3" r="1.7" fill="#ffea00" />
+                  <circle cx="5.9" cy="5.8" r="0.8" fill="#ffea00" fillOpacity="0.75" />
+                  <circle cx="10.7" cy="10.5" r="0.8" fill="#ffea00" fillOpacity="0.75" />
+                </svg>
+                {!compact && 'HE 专注'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout?.('ihc-focus')}
+                aria-pressed={viewLayout === 'ihc-focus'}
+                title="只显示 IHC 图像"
+                className={`flex h-7 items-center gap-1.5 rounded px-2 text-[11px] transition-colors ${
+                  viewLayout === 'ihc-focus'
+                    ? 'bg-[#3b4557] text-[#dbe6f5] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-[#8a919c] hover:text-[#c2ccda]'
+                }`}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect
+                    x="1.8"
+                    y="1.8"
+                    width="12.4"
+                    height="12.4"
+                    rx="2"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                  />
+                  <circle cx="8" cy="7.3" r="1.7" fill="#65e6b2" />
+                  <circle cx="5.9" cy="5.8" r="0.8" fill="#65e6b2" fillOpacity="0.7" />
+                  <circle cx="10.7" cy="10.5" r="0.8" fill="#65e6b2" fillOpacity="0.7" />
+                </svg>
+                {!compact && 'IHC 专注'}
               </button>
             </div>
           </div>
@@ -197,9 +263,11 @@ export default function TopBar({
                 ) : (
                   <Unlink className="h-3.5 w-3.5" strokeWidth={1.8} />
                 )}
-                <span className="hidden whitespace-nowrap text-[11px] font-medium md:inline">
-                  双屏联动
-                </span>
+                {!compact && (
+                  <span className="hidden whitespace-nowrap text-[11px] font-medium md:inline">
+                    双屏联动
+                  </span>
+                )}
                 <span
                   className={`relative ml-0.5 inline-block h-4 w-[30px] shrink-0 rounded-full transition-colors ${
                     syncEnabled ? 'bg-[#4f7df3]' : 'bg-[#474b53]'
@@ -214,9 +282,6 @@ export default function TopBar({
                 </span>
               </button>
 
-              <span className="hidden whitespace-nowrap text-[10px] text-[#6f7681] 2xl:block">
-                View 1 / View 2 同步缩放与平移
-              </span>
             </>
           )}
         </div>
@@ -235,9 +300,11 @@ export default function TopBar({
             ) : (
               <FolderPlus className="h-4 w-4 text-[#84aaf7]" strokeWidth={1.8} />
             )}
-            <span className="hidden sm:inline">
-              {isImporting ? '正在导入' : '导入数据'}
-            </span>
+            {!compact && (
+              <span className="hidden sm:inline">
+                {isImporting ? '正在导入' : '导入数据'}
+              </span>
+            )}
           </button>
 
           <button
@@ -253,7 +320,30 @@ export default function TopBar({
             }`}
           >
             <Download className="h-4 w-4" strokeWidth={1.8} />
-            <span className="hidden sm:inline">导出 GeoJSON</span>
+            {!compact && <span className="hidden sm:inline">导出 GeoJSON</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            aria-label="打开使用教程"
+            title="使用教程"
+            className="ml-0.5 flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#47536a] bg-[#2d323b] px-2 text-[#b8cfe9] shadow-sm transition-all hover:border-[#5b7fc2] hover:bg-[#343b47] hover:text-[#dde9f8] sm:px-2.5"
+          >
+            <CircleHelp className="h-4 w-4" strokeWidth={1.8} />
+            {!compact && (
+              <span className="hidden text-[12px] font-medium sm:inline">帮助</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onCycleTopBar}
+            aria-label="切换顶栏：完整 / 仅图标"
+            title="切换顶栏：完整 / 仅图标"
+            className="ml-0.5 flex h-9 w-8 items-center justify-center rounded-lg border border-[#47536a] bg-[#2d323b] text-[#8fa2c8] transition-colors hover:border-[#5b7fc2] hover:text-[#dde9f8]"
+          >
+            <PanelTopClose className="h-4 w-4" strokeWidth={1.8} />
           </button>
         </div>
       </div>

@@ -11,9 +11,21 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { countGeoJSONFeatures, toLeafletGeoJSON } from '../utils/geojson'
+import {
+  annotationPathStyle,
+  annotationPointStyle,
+} from '../utils/classificationColor'
 import { ANNOTATION_META, LAYER_PANE_IDS } from './annotationTheme'
+import { attachAnnotationTools } from '../utils/annotationTools'
+import {
+  gradePathStyle,
+  MANUAL_REGION_COLOR,
+} from '../utils/annotations'
 
 const EMPTY_OFFSET = Object.freeze({ x: 0, y: 0 })
+const EMPTY_REGIONS = Object.freeze([])
+const EMPTY_GRADES = Object.freeze({})
+const EMPTY_KEYS = Object.freeze([])
 
 const OVERLAY_IMAGE_PANES = {
   he: 'overlayHeImagePane',
@@ -24,9 +36,9 @@ const IMAGE_META = {
   he: {
     label: 'HE 图像',
     short: 'HE',
-    dotClass: 'bg-[#ff6f91]',
-    accent: '#ff7a9a',
-    track: 'rgba(255,111,145,0.95)',
+    dotClass: 'bg-[#ffea00]',
+    accent: '#ffea00',
+    track: 'rgba(255,234,0,0.95)',
   },
   ihc: {
     label: 'IHC 图像',
@@ -73,6 +85,8 @@ function OverlayViewer({
   fitNonce,
   onResetOffset,
   onToggleAnnotationLayer,
+  annotation = null,
+  annotationFillOpacity = 0,
 }) {
   const mapNodeRef = useRef(null)
   const mapRef = useRef(null)
@@ -82,6 +96,15 @@ function OverlayViewer({
   const annotationRendererRefs = useRef({})
   const cursorFrameRef = useRef(0)
   const referenceHeightRef = useRef(null)
+  const fillOpacityRef = useRef(annotationFillOpacity)
+  fillOpacityRef.current = annotationFillOpacity
+  const manualLayerRef = useRef(null)
+  const manualRendererRef = useRef(null)
+  const gradeLayerRef = useRef(null)
+  const gradeRendererRef = useRef(null)
+  const gradePathsRef = useRef(new Map())
+  const prevGradesRef = useRef({})
+  const gradingRef = useRef(false)
   const [mapReady, setMapReady] = useState(false)
   const [cursor, setCursor] = useState(null)
   const [zoom, setZoom] = useState(-1)
@@ -150,6 +173,27 @@ function OverlayViewer({
     side === 'he'
       ? heAnnotationHeight
       : ihcImage?.height || heImage?.height || 1000
+
+  const annotationRegions = annotation?.regions || EMPTY_REGIONS
+  const annotationGrades = annotation?.grades || EMPTY_GRADES
+  const annotationAutoGrades = annotation?.autoGrades || EMPTY_GRADES
+  const annotationKeys = annotation?.featureKeys || EMPTY_KEYS
+  const showGrades = Boolean(annotation?.showGrades)
+  const annotationTool = annotation?.active ? annotation.tool : 'pointer'
+  const canGradeCells = annotation?.active && annotationTool === 'cell'
+  // Grading needs visible colors, so the cell tool forces the grade layer on.
+  const gradeDisplay = showGrades || canGradeCells
+  const annotationRef = useRef(annotation)
+  annotationRef.current = annotation
+  const gradesRef = useRef(annotationGrades)
+  gradesRef.current = annotationGrades
+  const autoGradesRef = useRef(annotationAutoGrades)
+  autoGradesRef.current = annotationAutoGrades
+  const ihcLayer = useMemo(
+    () => annotationLayers.find((layer) => layer.key === 'ihc') || null,
+    [annotationLayers],
+  )
+  const ihcLayerData = ihcLayer?.file?.geojson || null
 
   useEffect(() => {
     if (!mapNodeRef.current || mapRef.current) return undefined
@@ -252,6 +296,11 @@ function OverlayViewer({
       ihcImageLayerRef.current = null
       annotationLayerRefs.current = {}
       annotationRendererRefs.current = {}
+      manualLayerRef.current = null
+      gradeLayerRef.current = null
+      manualRendererRef.current = null
+      gradeRendererRef.current = null
+      gradingRef.current = false
       setMapReady(false)
     }
   }, [])
@@ -430,6 +479,7 @@ function OverlayViewer({
 
     annotationLayers.forEach((layer) => {
       if (!layer.visible || !layer.file?.geojson) return
+      if (layer.key === 'ihc' && gradeDisplay) return
       const palette = ANNOTATION_META[layer.key] || ANNOTATION_META.ihc
       const paneId = LAYER_PANE_IDS[layer.key] || LAYER_PANE_IDS.ihc
       let renderer = annotationRendererRefs.current[layer.key]
@@ -447,27 +497,13 @@ function OverlayViewer({
           renderer,
           interactive: false,
           className: 'annotation-path',
-          style: () => ({
-            color: palette.stroke,
-            weight: palette.weight,
-            opacity: 0.96,
-            fillColor: palette.fill,
-            fillOpacity: palette.fillOpacity,
-            lineCap: 'round',
-            lineJoin: 'round',
-          }),
-          pointToLayer: (_feature, latlng) =>
+          style: (feature) =>
+            annotationPathStyle(feature, palette, fillOpacityRef.current),
+          pointToLayer: (feature, latlng) =>
             L.circleMarker(latlng, {
               pane: paneId,
               renderer,
-              radius: 4.5,
-              color: palette.dot,
-              weight: 1.5,
-              opacity: 1,
-              fillColor: palette.fill,
-              fillOpacity: 0.88,
-              interactive: false,
-              className: 'annotation-path',
+              ...annotationPointStyle(feature, palette, fillOpacityRef.current),
             }),
         },
       )
@@ -483,6 +519,245 @@ function OverlayViewer({
     ihcImage?.height,
     layerDataSignature,
     annotationLayers,
+    gradeDisplay,
+  ])
+
+  // Hand-drawn tumor regions.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    if (manualLayerRef.current && map.hasLayer(manualLayerRef.current)) {
+      map.removeLayer(manualLayerRef.current)
+      manualLayerRef.current = null
+    }
+    if (!referenceImage?.url || !annotationRegions.length) return undefined
+
+    const paneId = LAYER_PANE_IDS.ihc
+    if (!manualRendererRef.current) {
+      manualRendererRef.current = L.svg({ pane: paneId, padding: 1.2 })
+      manualRendererRef.current.addTo(map)
+    }
+    const collection = {
+      type: 'FeatureCollection',
+      features: annotationRegions.map((region) => ({
+        type: 'Feature',
+        id: region.id,
+        properties: { regionId: region.id },
+        geometry: region.geometry,
+      })),
+    }
+    const layer = L.geoJSON(
+      toLeafletGeoJSON(collection, { imageHeight: heightFor('ihc') }),
+      {
+        pane: paneId,
+        renderer: manualRendererRef.current,
+        interactive: false,
+        className: 'manual-region-path',
+        style: () => ({
+          color: MANUAL_REGION_COLOR,
+          weight: 1.6,
+          opacity: 0.95,
+          dashArray: '5 4',
+          fillColor: MANUAL_REGION_COLOR,
+          fillOpacity: 0.14,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }),
+      },
+    )
+    layer.addTo(map)
+    manualLayerRef.current = layer
+
+    return () => {
+      if (manualLayerRef.current === layer) manualLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+  }, [mapReady, referenceImage?.url, ihcImage?.height, heAnnotationHeight, annotationRegions])
+
+  // Graded IHC nuclei.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    if (gradeLayerRef.current && map.hasLayer(gradeLayerRef.current)) {
+      map.removeLayer(gradeLayerRef.current)
+      gradeLayerRef.current = null
+    }
+    if (
+      !gradeDisplay ||
+      !ihcLayer?.visible ||
+      !ihcLayerData?.features ||
+      !referenceImage?.url
+    ) {
+      return undefined
+    }
+
+    const paneId = LAYER_PANE_IDS.ihc
+    if (!gradeRendererRef.current) {
+      gradeRendererRef.current = L.svg({ pane: paneId, padding: 1.2 })
+      gradeRendererRef.current.addTo(map)
+    }
+
+    const interactive = canGradeCells
+    const features = ihcLayerData.features.map((feature, index) => ({
+      ...feature,
+      properties: { ...(feature.properties || {}) },
+      __annotationKey: annotationKeys[index] || `feature-${index}`,
+    }))
+    const pathMap = new Map()
+    gradePathsRef.current = pathMap
+
+    const applyGrade = (key, clear) => {
+      const current = annotationRef.current
+      current?.onGrade?.([key], clear ? null : current?.activeGrade)
+    }
+
+    const layer = L.geoJSON(
+      toLeafletGeoJSON(
+        { type: 'FeatureCollection', features },
+        { imageHeight: heightFor('ihc') },
+      ),
+      {
+        pane: paneId,
+        renderer: gradeRendererRef.current,
+        interactive,
+        className: interactive
+          ? 'cell-grade-path cell-grade-path--interactive'
+          : 'cell-grade-path',
+        style: (feature) =>
+          gradePathStyle(gradesRef.current[feature.__annotationKey] ?? autoGradesRef.current[feature.__annotationKey] ?? 'negative', fillOpacityRef.current),
+        onEachFeature: (feature, pathLayer) => {
+          pathMap.set(feature.__annotationKey, pathLayer)
+          if (!interactive) return
+          pathLayer.on('mousedown', (event) => {
+            if (event.originalEvent) {
+              L.DomEvent.preventDefault(event.originalEvent)
+              L.DomEvent.stopPropagation(event.originalEvent)
+            }
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur()
+            }
+            gradingRef.current = true
+            map.dragging.disable()
+            annotationRef.current?.onGradeStart?.()
+            applyGrade(
+              feature.__annotationKey,
+              Boolean(event.originalEvent?.altKey),
+            )
+            const endGrading = () => {
+              gradingRef.current = false
+              map.dragging.enable()
+              window.removeEventListener('mouseup', endGrading)
+            }
+            window.addEventListener('mouseup', endGrading)
+          })
+          pathLayer.on('mouseover', (event) => {
+            if (!gradingRef.current) return
+            applyGrade(
+              feature.__annotationKey,
+              Boolean(event.originalEvent?.altKey),
+            )
+          })
+        },
+      },
+    )
+    layer.addTo(map)
+    gradeLayerRef.current = layer
+    prevGradesRef.current = { ...gradesRef.current }
+
+    return () => {
+      gradingRef.current = false
+      gradePathsRef.current = new Map()
+      if (gradeLayerRef.current === layer) gradeLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+  }, [
+    mapReady,
+    referenceImage?.url,
+    heAnnotationHeight,
+    ihcImage?.height,
+    gradeDisplay,
+    canGradeCells,
+    annotationKeys,
+    ihcLayer?.visible,
+    ihcLayerData,
+  ])
+
+  // Recolor only changed nuclei so drag painting stays responsive.
+  useEffect(() => {
+    const layer = gradeLayerRef.current
+    if (!layer) return
+    const previous = prevGradesRef.current
+    const next = gradesRef.current
+    const changedKeys = []
+    const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
+    keys.forEach((key) => {
+      if (previous[key] !== next[key]) changedKeys.push(key)
+    })
+    if (!changedKeys.length) return
+
+    if (changedKeys.length > 150) {
+      layer.setStyle((feature) =>
+        gradePathStyle(next[feature.__annotationKey] ?? autoGradesRef.current[feature.__annotationKey] ?? 'negative', fillOpacityRef.current),
+      )
+    } else {
+      changedKeys.forEach((key) => {
+        gradePathsRef.current.get(key)?.setStyle(gradePathStyle(next[key] ?? autoGradesRef.current[key] ?? 'negative', fillOpacityRef.current))
+      })
+    }
+    prevGradesRef.current = { ...next }
+  }, [annotationGrades, gradeDisplay])
+
+  // Respond to the fill-opacity control without recreating layers.
+  useEffect(() => {
+    if (!mapReady) return
+    Object.entries(annotationLayerRefs.current).forEach(([key, layer]) => {
+      if (!layer) return
+      const palette = ANNOTATION_META[key] || ANNOTATION_META.ihc
+      layer.setStyle((feature) =>
+        annotationPathStyle(feature, palette, annotationFillOpacity),
+      )
+    })
+    gradeLayerRef.current?.setStyle((feature) =>
+      gradePathStyle(
+        gradesRef.current[feature.__annotationKey] ?? autoGradesRef.current[feature.__annotationKey] ?? 'negative',
+        annotationFillOpacity,
+      ),
+    )
+  }, [annotationFillOpacity, mapReady, annotationGrades])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    if (!annotation?.active || !referenceImage?.url) return undefined
+    if (!['lasso', 'brush', 'eraser'].includes(annotationTool)) return undefined
+
+    const doubleClickZoom = map.options.doubleClickZoom
+    map.doubleClickZoom.disable()
+    const handle = attachAnnotationTools(map, {
+      tool: annotationTool,
+      brushRadius: annotation.brushRadius,
+      annotationOffset: annotation.offset || EMPTY_OFFSET,
+      imageHeight: heightFor('ihc'),
+      onRegion: (geometry, meta) => annotation.onAddRegion?.(geometry, meta),
+      onErase: (geometry) => annotation.onEraseRegion?.(geometry),
+    })
+
+    return () => {
+      handle.destroy()
+      if (doubleClickZoom) map.doubleClickZoom.enable()
+    }
+  }, [
+    mapReady,
+    referenceImage?.url,
+    heAnnotationHeight,
+    ihcImage?.height,
+    annotation?.active,
+    annotation?.brushRadius,
+    annotation?.offset?.x,
+    annotation?.offset?.y,
+    annotation?.onAddRegion,
+    annotation?.onEraseRegion,
+    annotationTool,
   ])
 
   useEffect(() => {
@@ -681,9 +956,6 @@ function OverlayViewer({
                 </label>
               )
             })}
-            <p className="mt-2 text-[8.5px] leading-3.5 text-[#677282]">
-              拖动滑块对比形态差异；位置用上方“图像 / 标测”与方向键调整。
-            </p>
           </div>
         )}
 

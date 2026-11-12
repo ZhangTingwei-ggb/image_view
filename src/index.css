@@ -356,3 +356,43 @@ input:focus-visible,
   animation: none;
   will-change: opacity;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Manual annotation tools                                                    */
+/* -------------------------------------------------------------------------- */
+
+.manual-region-path {
+  pointer-events: none;
+}
+
+.cell-grade-path {
+  pointer-events: none;
+}
+
+.cell-grade-path--interactive {
+  cursor: crosshair;
+}
+
+.annotation-draw-cursor {
+  cursor: crosshair;
+}
+
+.brush-cursor {
+  position: absolute;
+  z-index: 700;
+  border: 1px solid rgba(196, 181, 253, 0.95);
+  border-radius: 9999px;
+  background: rgba(167, 139, 250, 0.06);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    inset 0 0 12px rgba(167, 139, 250, 0.16);
+  pointer-events: none;
+}
+
+.brush-cursor--eraser {
+  border-color: rgba(248, 113, 113, 0.95);
+  background: rgba(248, 113, 113, 0.06);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    inset 0 0 12px rgba(248, 113, 113, 0.14);
+}

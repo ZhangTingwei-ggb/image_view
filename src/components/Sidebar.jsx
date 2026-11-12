@@ -7,10 +7,11 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Keyboard,
   Loader2,
   Search,
   Sparkles,
+  PanelLeftClose,
+  PanelLeftOpen,
   X,
 } from 'lucide-react'
 import { FILE_ROLE } from '../utils/grouping'
@@ -220,7 +221,88 @@ function Sidebar({
   onImport,
   onRestoreDemo,
   isImporting,
+  sidebarState = 'full',
+  onCycleSidebar = () => {},
 }) {
+  const isCompact = sidebarState === 'compact'
+  if (isCompact) {
+    return (
+      <aside className="flex w-[160px] shrink-0 flex-col border-r border-[#354257] bg-[#252629]">
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#354257] px-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#aebed6]">
+            <Database className="h-3 w-3 shrink-0 text-[#7ea1d8]" />
+            <span className="truncate" title={dataset.name}>
+              {dataset.name}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onCycleSidebar}
+            aria-label="切换到完整侧栏"
+            title="切换到完整侧栏"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-transparent text-[#7f8b9d] transition-colors hover:border-[#3f4652] hover:bg-white/[0.04] hover:text-[#c2cfdf]"
+          >
+            <PanelLeftOpen className="h-4 w-4" strokeWidth={1.7} />
+          </button>
+        </div>
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-[#303a48] px-2">
+          <span className="text-[8px] uppercase tracking-[0.13em] text-[#737b87]">
+            切片组
+          </span>
+          <span className="font-mono text-[8px] text-[#74829a]">
+            {dataset.groups.length}
+          </span>
+        </div>
+        <div className="min-h-0 flex-1 divide-y divide-[#2c2f34] overflow-y-auto px-1.5 py-1">
+          {dataset.groups.map((group) => {
+            const selected = selectedGroupId === group.id
+            const geoCount = [group.heGeojson, group.ihcGeojson].filter(Boolean).length
+            const pair = group.he && group.ihc
+            const summary = [
+              pair ? 'HE·IHC' : group.he ? 'HE' : 'IHC',
+              geoCount ? `GEO×${geoCount}` : null,
+            ]
+              .filter(Boolean)
+              .join(' ')
+            return (
+              <button
+                key={group.id}
+                type="button"
+                onClick={() => onSelectGroup(group.id)}
+                title={group.fullLabel || group.label}
+                className={`flex w-full flex-col gap-0.5 border-b border-transparent px-1.5 py-1.5 text-left transition-colors ${
+                  selected
+                    ? 'border-l-2 border-l-[#6195ff] bg-[linear-gradient(90deg,rgba(58,98,191,0.22),rgba(55,72,105,0.08))]'
+                    : 'hover:bg-white/[0.035]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      group.he && group.ihc
+                        ? 'bg-[#61d3a7]'
+                        : 'bg-[#d8ad63]'
+                    }`}
+                  />
+                  <span
+                    className={`truncate text-[9px] font-medium ${
+                      selected ? 'text-[#d8e4ff]' : 'text-[#bcc6d3]'
+                    }`}
+                  >
+                    {group.label}
+                  </span>
+                </span>
+                <span className="truncate text-[7px] text-[#656d79]">
+                  {summary}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </aside>
+    )
+  }
+
   const [query, setQuery] = useState('')
   const [rootOpen, setRootOpen] = useState(true)
   const [unmatchedOpen, setUnmatchedOpen] = useState(true)
@@ -314,6 +396,15 @@ function Sidebar({
               ) : (
                 <FolderPlus className="h-3 w-3" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={onCycleSidebar}
+              aria-label="侧栏：完整 → 仅图标 → 隐藏"
+              title="侧栏：完整 → 仅图标 → 隐藏"
+              className="flex h-6 w-6 items-center justify-center rounded border border-transparent text-[#6d7684] transition-colors hover:border-[#3f4652] hover:bg-white/[0.04] hover:text-[#c2cfdf]"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
           </div>
         </div>
@@ -465,35 +556,9 @@ function Sidebar({
       </div>
 
       <div className="shrink-0 border-t border-[#354257] p-3">
-        <div className="rounded-lg border border-[#344966] bg-[linear-gradient(145deg,rgba(36,51,74,0.62),rgba(36,38,43,0.72))] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#aebed6]">
-              <Keyboard className="h-3.5 w-3.5 text-[#81a5e1]" strokeWidth={1.7} />
-              像素级微调
-            </div>
-            <span className="font-mono text-[8.5px] text-[#6f90bd]">
-              {selectedGroup?.ihc ? 'IHC · 1 PX' : 'NO IHC'}
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center gap-1.5">
-            <span className="keycap">←</span>
-            <span className="keycap">↑</span>
-            <span className="keycap">↓</span>
-            <span className="keycap">→</span>
-            <span className="ml-1 text-[9px] text-[#7e8ea5]">
-              每次平移 1 px
-            </span>
-          </div>
-          <p className="mt-2 text-[8.5px] leading-4 text-[#687384]">
-            方向键移动当前选中的 IHC 图像或 IHC 标测；HE 标测作为对照保持原位。
-          </p>
-        </div>
-
-        <div className="mt-3 flex items-center justify-between text-[8.5px] text-[#656d78]">
-          <span className="font-mono">LOCAL-FIRST · CRS.Simple</span>
+        <div className="flex items-center justify-between text-[8.5px] text-[#656d78]">
+          <span className="font-mono">{sourceIsDemo ? '内置演示' : 'LOCAL-FIRST'}</span>
           {sourceIsDemo ? (
-            <span className="text-[#708098]">内置演示</span>
-          ) : (
             <button
               type="button"
               onClick={onRestoreDemo}
@@ -501,11 +566,15 @@ function Sidebar({
             >
               载入示例
             </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRestoreDemo}
+              className="text-[#7f9cc7] transition-colors hover:text-[#adc8ef]"
+            >
+              恢复演示
+            </button>
           )}
-        </div>
-        <div className="mt-1 flex items-center justify-between font-mono text-[8px] text-[#4e5660]">
-          <span>PathoAlign v1.0</span>
-          <span>2 VIEWS</span>
         </div>
       </div>
     </aside>

@@ -4,11 +4,11 @@ import {
   ChevronRight,
   Crosshair,
   FolderTree,
-  Keyboard,
   Layers3,
   Link2,
   Loader2,
   Move3d,
+  PencilRuler,
   RotateCcw,
   X,
 } from 'lucide-react'
@@ -36,6 +36,9 @@ export default function CaseStrip({
   onFinishAnchor,
   onCancelAnchor,
   anchorsDisabled = false,
+  annotationMode = false,
+  onToggleAnnotationMode,
+  manualAnnotationCount = 0,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
@@ -103,16 +106,6 @@ export default function CaseStrip({
       <div className="flex shrink-0 items-center gap-2">
         {canNudge ? (
           <>
-            <div className="hidden items-center gap-1.5 rounded-md border border-[#383c43] bg-[#27282b] px-2 py-1 min-[1220px]:flex">
-              <Keyboard className="h-3.5 w-3.5 text-[#758399]" strokeWidth={1.7} />
-              <span className="text-[9px] text-[#89929e]">
-                {alignTarget === 'image' ? '方向键移动 IHC 图像' : '方向键移动 IHC 标测'}
-              </span>
-              <span className="rounded bg-[#35383e] px-1 py-[1px] font-mono text-[7.5px] text-[#a7b0bc]">
-                1 px
-              </span>
-            </div>
-
             <div className="flex h-[26px] overflow-hidden rounded-md border border-[#394552] bg-[#252a30]">
               <button
                 type="button"
@@ -162,11 +155,37 @@ export default function CaseStrip({
 
             <button
               type="button"
+              onClick={onToggleAnnotationMode}
+              disabled={!selectedGroup?.ihc}
+              title={
+                selectedGroup?.ihc
+                  ? '标注：自由套索 / 画笔 / 橡皮擦 / 细胞核 IHC 分级'
+                  : '标注需要该切片组包含 IHC 图像'
+              }
+              className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                annotationMode
+                  ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
+                  : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+              }`}
+            >
+              <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
+              标注
+              {manualAnnotationCount > 0 && (
+                <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
+                  {manualAnnotationCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleAnchorMode}
               disabled={!complete || anchorsDisabled}
               title={
                 anchorsDisabled
-                  ? '叠加视图不支持锚点配准，请切换到 2 View'
+                  ? annotationMode
+                    ? '标注模式下不支持锚点配准，请先退出标注'
+                    : '叠加视图不支持锚点配准，请切换到 2 View'
                   : complete
                     ? '锚点配准：在任一切片放置锚点，再拖动另一侧锚点对齐'
                     : '需要同时具备 HE 与 IHC 切片才能使用锚点配准'

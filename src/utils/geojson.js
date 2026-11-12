@@ -229,11 +229,20 @@ export function getRegisteredFileName(fileName = 'annotations.geojson') {
   return `${base}_registered.geojson`
 }
 
-export function downloadGeoJSON(data, fileName, offsetX = 0, offsetY = 0) {
+export function downloadGeoJSON(
+  data,
+  fileName,
+  offsetX = 0,
+  offsetY = 0,
+  options = {},
+) {
+  const { applyRegisteredSuffix = true } = options
   const translated = translateGeoJSON(data, offsetX, offsetY)
   if (!translated) throw new Error('当前病例没有可导出的 GeoJSON 标注')
 
-  const outputName = getRegisteredFileName(fileName)
+  const outputName = applyRegisteredSuffix
+    ? getRegisteredFileName(fileName)
+    : ensureGeoJSONExtension(fileName)
   const serialized = JSON.stringify(translated, null, 2)
   const blob = new Blob([serialized], { type: 'application/geo+json;charset=utf-8' })
   const objectUrl = URL.createObjectURL(blob)
