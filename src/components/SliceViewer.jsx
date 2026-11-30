@@ -154,8 +154,11 @@ function SliceViewer({
   const annotationAutoGrades = annotation?.autoGrades || EMPTY_GRADES
   const annotationKeys = annotation?.featureKeys || EMPTY_KEYS
   const showGrades = Boolean(annotation?.showGrades)
+  const maskEditMode = Boolean(annotation?.maskEditing && annotation?.onMaskEdit)
   const annotationTool =
-    annotation?.active && kind === 'ihc' ? annotation.tool : 'pointer'
+    annotation?.active && (kind === 'ihc' || maskEditMode)
+      ? annotation.tool
+      : 'pointer'
   const canGradeCells =
     annotation?.active && kind === 'ihc' && annotationTool === 'cell'
   // Grading needs visible colors, so the cell tool forces the grade layer on.
@@ -734,11 +737,15 @@ function SliceViewer({
     )
   }, [annotationFillOpacity, mapReady, annotationGrades])
 
-  // Lasso / brush / eraser surface.
+  // Lasso / brush / eraser surface. With an imported tumor mask, the same
+  // tools paint mask pixels on either the HE or IHC canvas instead of editing
+  // the vector region.
   useEffect(() => {
     const map = mapRef.current
     if (!mapReady || !map || !image?.url) return undefined
-    if (!annotation?.active || kind !== 'ihc') return undefined
+    if (!annotation?.active) return undefined
+    const maskEditing = maskEditMode
+    if (!maskEditing && kind !== 'ihc') return undefined
     if (!['lasso', 'brush', 'eraser'].includes(annotationTool)) return undefined
 
     const doubleClickZoom = map.options.doubleClickZoom
@@ -748,6 +755,9 @@ function SliceViewer({
       brushRadius: annotation.brushRadius,
       annotationOffset: annotation.offset || EMPTY_OFFSET,
       imageHeight: image.height,
+      imageWidth: image.width,
+      maskCoordinateMode: maskEditing,
+      onMaskEdit: maskEditing ? (op) => annotation.onMaskEdit?.(op) : undefined,
       onRegion: (geometry, meta) => annotation.onAddRegion?.(geometry, meta),
       onErase: (geometry) => annotation.onEraseRegion?.(geometry),
     })
@@ -764,6 +774,9 @@ function SliceViewer({
     annotation?.brushRadius,
     annotation?.offset?.x,
     annotation?.offset?.y,
+    maskEditMode,
+    annotation?.maskEditing,
+    annotation?.onMaskEdit,
     annotation?.onAddRegion,
     annotation?.onEraseRegion,
     annotationTool,

@@ -3,6 +3,7 @@ import { createRegionId, subtractGeometry, unionGeometries } from './annotations
 export const EMPTY_GROUP_ANNOTATIONS = Object.freeze({
   region: null,
   grades: {},
+  maskOps: [],
 })
 
 const HISTORY_LIMIT = 40
@@ -17,6 +18,7 @@ function cloneGroup(group) {
   return {
     region: cloneValue(group.region || null),
     grades: { ...(group.grades || {}) },
+    maskOps: cloneValue(Array.isArray(group.maskOps) ? group.maskOps : []),
   }
 }
 
@@ -27,18 +29,19 @@ function ensureGroup(state, groupId) {
 /** Merge legacy { regions: [] } payloads into one geometry. */
 function normalizeHydratePayload(payload) {
   if (!payload) return null
+  const maskOps = Array.isArray(payload.maskOps) ? payload.maskOps : []
   if (payload.region) {
-    return { region: payload.region, grades: payload.grades || {} }
+    return { region: payload.region, grades: payload.grades || {}, maskOps }
   }
   const legacy = Array.isArray(payload.regions) ? payload.regions : []
   if (!legacy.length) {
-    return { region: null, grades: payload.grades || {} }
+    return { region: null, grades: payload.grades || {}, maskOps }
   }
   let region = null
   legacy.forEach((regionlike) => {
     region = unionGeometries(region, regionlike?.geometry || regionlike)
   })
-  return { region, grades: payload.grades || {} }
+  return { region, grades: payload.grades || {}, maskOps }
 }
 
 function pushHistory(state, groupId) {
@@ -65,10 +68,7 @@ export function manualAnnotationsReducer(state, action) {
         ...state,
         byGroup: {
           ...state.byGroup,
-          [groupId]: {
-            region: normalized.region,
-            grades: normalized.grades,
-          },
+          [groupId]: normalized,
         },
       }
     }
@@ -116,6 +116,26 @@ export function manualAnnotationsReducer(state, action) {
         byGroup: {
           ...state.byGroup,
           [groupId]: { ...current, region },
+        },
+        history,
+      }
+    }
+
+    case 'mask-edit': {
+      const { groupId, op } = action
+      if (!groupId || !op || !Array.isArray(op.points) || !op.points.length) {
+        return state
+      }
+      const current = ensureGroup(state, groupId)
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: {
+            ...current,
+            maskOps: [...(current.maskOps || []), op],
+          },
         },
         history,
       }
@@ -197,7 +217,11 @@ export function manualAnnotationsReducer(state, action) {
       const { groupId } = action
       if (!groupId) return state
       const current = ensureGroup(state, groupId)
-      if (!current.region && !Object.keys(current.grades).length) {
+      if (
+        !current.region &&
+        !Object.keys(current.grades).length &&
+        !(current.maskOps || []).length
+      ) {
         return state
       }
       const history = pushHistory(state, groupId)
@@ -205,7 +229,7 @@ export function manualAnnotationsReducer(state, action) {
         ...state,
         byGroup: {
           ...state.byGroup,
-          [groupId]: { region: null, grades: {} },
+          [groupId]: { region: null, grades: {}, maskOps: [] },
         },
         history,
       }

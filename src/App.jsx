@@ -43,6 +43,11 @@ import {
   saveGroupAnnotation,
 } from './utils/annotationStore'
 import {
+  downloadPngBlob,
+  makeBinaryMaskPng,
+} from './utils/maskEditing'
+import { useEditedMask } from './hooks/useEditedMask'
+import {
   collectDroppedEntries,
   splitEntriesByRole,
 } from './utils/importSources'
@@ -252,6 +257,26 @@ export default function App() {
     : []
   const manualGrades = selectedAnnotations.grades
   const gradedCount = Object.keys(manualGrades).length
+
+  const maskOps = selectedAnnotations.maskOps || []
+  const editedMask = useEditedMask(resolvedMaskFile?.image, maskOps)
+  const viewMaskFile = useMemo(() => {
+    if (!resolvedMaskFile || !editedMask.preview) return resolvedMaskFile
+    return {
+      ...resolvedMaskFile,
+      image: {
+        ...resolvedMaskFile.image,
+        url: editedMask.preview.url,
+        width: editedMask.preview.width,
+        height: editedMask.preview.height,
+      },
+    }
+  }, [resolvedMaskFile, editedMask.preview])
+  const maskEditAvailable = Boolean(
+    selectedGroup?.mask && resolvedMaskFile?.image?.url && editedMask.surface,
+  )
+  const canExportMask = maskEditAvailable
+
   const ihcFeatures = currentGeojsonData?.features || null
   const ihcFeatureKeys = useMemo(
     () => (ihcFeatures ? buildFeatureKeys(ihcFeatures) : []),
@@ -694,10 +719,11 @@ export default function App() {
       // turn blue) and the cell statistics panel immediately.
       setShowGrades(true)
       setStatsOpen(true)
+      if (selectedGroup?.mask) setMaskVisible(true)
     } else {
       setStatsOpen(false)
     }
-  }, [annotationMode])
+  }, [annotationMode, selectedGroup?.mask])
 
   const handleSelectAnnotationTool = useCallback((tool) => {
     setAnnotationTool(tool)
@@ -804,6 +830,53 @@ export default function App() {
     selectedGroup,
   ])
 
+  const handleMaskEdit = useCallback(
+    (op) => {
+      if (!selectedGroupId || !op) return
+      const width = Number(op.imageWidth) || 0
+      const height = Number(op.imageHeight) || 0
+      if (!width || !height || !op.points?.length) return
+      dispatchManual({
+        type: 'mask-edit',
+        groupId: selectedGroupId,
+        op: {
+          kind: op.kind,
+          erase: Boolean(op.erase),
+          radius: op.radius ? op.radius / width : 0,
+          points: op.points.map(([x, y]) => [
+            Number((Number(x) / width).toFixed(6)),
+            Number((Number(y) / height).toFixed(6)),
+          ]),
+        },
+      })
+    },
+    [selectedGroupId],
+  )
+
+  const handleExportMask = useCallback(async () => {
+    if (!editedMask.surface || !selectedGroup?.mask) {
+      pushToast('当前切片组没有可导出的肿瘤 mask', 'warning')
+      return
+    }
+    try {
+      const blob = await makeBinaryMaskPng(editedMask.surface)
+      const baseName = selectedGroup.mask.name.replace(/\.[^.]+$/, '') || 'mask'
+      const name = `${baseName}_edited.png`
+      downloadPngBlob(blob, name)
+      pushToast(
+        'Mask PNG 已导出',
+        'success',
+        `${name} · 灰度二值（肿瘤 255 / 背景 0），已包含全部涂改`,
+      )
+    } catch (error) {
+      pushToast(
+        'Mask 导出失败',
+        'error',
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+  }, [editedMask.surface, selectedGroup?.mask, pushToast])
+
   const annotationEditing = useMemo(
     () => ({
       active: annotationMode,
@@ -816,6 +889,8 @@ export default function App() {
       autoGrades,
       featureKeys: ihcFeatureKeys,
       showGrades,
+      maskEditing: maskEditAvailable,
+      onMaskEdit: handleMaskEdit,
       onAddRegion: handleAddRegion,
       onEraseRegion: handleEraseRegion,
       onGradeStart: handleGradeStart,
@@ -830,6 +905,8 @@ export default function App() {
       handleEraseRegion,
       handleGradeCells,
       handleGradeStart,
+      handleMaskEdit,
+      maskEditAvailable,
       ihcFeatureKeys,
       manualGrades,
       manualRegionList,
@@ -959,6 +1036,7 @@ export default function App() {
         saveGroupAnnotation(datasetStorageKey, key, {
           region: payload.region,
           grades: payload.grades,
+          maskOps: payload.maskOps || [],
         })
       })
     }, 500)
@@ -1398,7 +1476,8 @@ export default function App() {
                 onMaskOpacityChange={handleChangeMaskOpacity}
               />
 
-              {annotationMode && viewLayout !== 'he-focus' && (
+              {annotationMode &&
+                (viewLayout !== 'he-focus' || maskEditAvailable) && (
                 <AnnotationBar
                   tool={annotationTool}
                   onSelectTool={handleSelectAnnotationTool}
@@ -1419,7 +1498,11 @@ export default function App() {
                   onRedo={handleRedoAnnotations}
                   onClear={handleClearAnnotations}
                   onExportRegions={handleExportRegions}
-                  canExportRegions={Boolean(manualRegion)}
+                  canExportRegions={Boolean(manualRegion) && !maskEditAvailable}
+                  maskEditing={maskEditAvailable}
+                  maskOpCount={maskOps.length}
+                  canExportMask={canExportMask}
+                  onExportMask={handleExportMask}
                   onClose={handleToggleAnnotationMode}
                 />
               )}
@@ -1442,7 +1525,7 @@ export default function App() {
                     onToggleAnnotationLayer={handleToggleHeViewLayer}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
-                    maskFile={resolvedMaskFile}
+                    maskFile={viewMaskFile}
                     maskVisible={maskVisible}
                     maskOpacity={maskOpacity}
                   />
@@ -1475,7 +1558,7 @@ export default function App() {
                       onAnchorDrag={handleAnchorDrag}
                       annotation={annotationEditing}
                       annotationFillOpacity={annotationFillOpacity}
-                      maskFile={resolvedMaskFile}
+                      maskFile={viewMaskFile}
                       maskVisible={maskVisible}
                       maskOpacity={maskOpacity}
                     />
@@ -1499,7 +1582,7 @@ export default function App() {
                       onAnchorDrag={handleAnchorDrag}
                       annotation={annotationEditing}
                       annotationFillOpacity={annotationFillOpacity}
-                      maskFile={resolvedMaskFile}
+                      maskFile={viewMaskFile}
                       maskVisible={maskVisible}
                       maskOpacity={maskOpacity}
                     />
@@ -1526,7 +1609,7 @@ export default function App() {
                     onAnchorDrag={handleAnchorDrag}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
-                    maskFile={resolvedMaskFile}
+                    maskFile={viewMaskFile}
                     maskVisible={maskVisible}
                     maskOpacity={maskOpacity}
                   />
@@ -1551,7 +1634,7 @@ export default function App() {
                     onAnchorDrag={handleAnchorDrag}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
-                    maskFile={resolvedMaskFile}
+                    maskFile={viewMaskFile}
                     maskVisible={maskVisible}
                     maskOpacity={maskOpacity}
                   />

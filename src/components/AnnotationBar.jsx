@@ -75,9 +75,19 @@ export default function AnnotationBar({
   onClear,
   onExportRegions,
   canExportRegions,
+  maskEditing = false,
+  maskOpCount = 0,
+  canExportMask = false,
+  onExportMask,
   onClose,
 }) {
   const fillPercent = Math.round(annotationFillOpacity * 100)
+  const toolTitle = (item) => {
+    if (!maskEditing || !['lasso', 'brush', 'eraser'].includes(item.key)) {
+      return item.title
+    }
+    return `${item.title}（当前作用于肿瘤 mask 像素）`
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-b border-[#354257] bg-[#232529] px-2 py-1.5">
@@ -93,7 +103,7 @@ export default function AnnotationBar({
               disabled={disabled}
               onClick={() => onSelectTool(item.key)}
               aria-pressed={active}
-              title={disabled ? '当前切片组没有可分级的 IHC GeoJSON' : item.title}
+              title={disabled ? '当前切片组没有可分级的 IHC GeoJSON' : toolTitle(item)}
               className={`flex h-7 items-center gap-1 rounded px-1.5 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 md:gap-1.5 md:px-2 ${
                 active
                   ? 'bg-[#3d4557] text-[#e8ecf2] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
@@ -246,8 +256,12 @@ export default function AnnotationBar({
         <button
           type="button"
           onClick={onClear}
-          disabled={!regionCount && !gradedCount}
-          title="清空当前切片组的手动标注与分级"
+          disabled={!regionCount && !gradedCount && !maskOpCount}
+          title={
+            maskEditing
+              ? '清除当前切片组对肿瘤 mask 的全部涂改（可撤销）'
+              : '清空当前切片组的手动标注与分级'
+          }
           className="flex h-7 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5 text-[9.5px] text-[#9aa5b3] transition-colors hover:border-[#8a4a4a] hover:text-[#f0b0b0] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -263,6 +277,19 @@ export default function AnnotationBar({
           <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
           <span className="hidden sm:inline">导出</span>
         </button>
+
+        {maskEditing && (
+          <button
+            type="button"
+            onClick={onExportMask}
+            disabled={!canExportMask}
+            title="导出涂改后的肿瘤 mask（灰度 PNG：肿瘤 255 / 背景 0）"
+            className="flex h-7 items-center gap-1 rounded-md border border-[#6c4256] bg-[#382330] px-1.5 text-[9.5px] text-[#eab7cd] transition-colors hover:border-[#9b6380] hover:text-[#f8d6e5] disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+            <span className="hidden sm:inline">导出 Mask</span>
+          </button>
+        )}
 
         <button
           type="button"

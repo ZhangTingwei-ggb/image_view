@@ -60,7 +60,8 @@ const SECTIONS = [
       '细胞核工具：先选等级（阴性蓝 / 弱阳黄 / 中紫 / 强红），点击或拖过细胞核即可赋级，Alt 点击/拖过清除手动等级；未手动分级的细胞核沿用导入分类：名称含 Positive（如 IHC: Positive / HE: Positive）默认红色（强），其余默认阴性蓝。',
       '“核等级着色”开关控制是否按等级着色；使用细胞核工具期间自动开启；着色只作用于 IHC 视图与叠加视图，HE 保持原标注色。',
       '所有手动标注保存在浏览器 IndexedDB，刷新页面或重新导入后恢复（按数据集 + 切片组保存）。',
-      '“导出区域”下载手动肿瘤区域 GeoJSON；“导出 GeoJSON”下载配准后的 IHC GeoJSON，并写入分级属性。',
+      '切片组导入肿瘤 mask 后，套索 / 画笔 / 橡皮改为直接涂改 mask 像素（HE / IHC 两侧均可），进入标注时自动显示 mask；涂改可撤销/重做/清空。',
+      '“导出区域”下载手动肿瘤区域 GeoJSON；“导出 GeoJSON”下载配准后的 IHC GeoJSON，并写入分级属性；有 mask 时标注栏还会出现“导出 Mask”，下载灰度二值 PNG。',
     ],
   },
   {
@@ -80,6 +81,7 @@ const SECTIONS = [
     items: [
       '导出 GeoJSON：当前 IHC 标注，带 ihc_grade / ihc_grade_label / ihc_grade_color / ihc_grade_manual / in_tumor_region 属性。',
       '导出区域：当前切片组的手动肿瘤区域（含偏移），是一个 Polygon / MultiPolygon。',
+      '导出 Mask：涂改后的肿瘤 mask PNG，灰度二值（肿瘤 255 / 背景 0），与原 mask 同尺寸。',
       '导出的文件都应用了当前 IHC 标测偏移，保证显示和文件一致。',
     ],
   },

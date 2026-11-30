@@ -626,6 +626,10 @@ function ExportStep() {
   }
 }`}
       </pre>
+      <p className="text-[9.5px] leading-4 text-[#8b96a5]">
+        导入肿瘤 mask 的切片组还能在标注栏用套索 / 画笔 / 橡皮涂改 mask，
+        再点“导出 Mask”下载灰度二值 PNG（肿瘤 255 / 背景 0）。
+      </p>
     </div>
   )
 }

@@ -24,8 +24,11 @@ export function attachAnnotationTools(map, options) {
     brushRadius = 24,
     annotationOffset = { x: 0, y: 0 },
     imageHeight = 1000,
+    imageWidth = 1000,
     onRegion,
     onErase,
+    onMaskEdit,
+    maskCoordinateMode = false,
     brushColor = '#a78bfa',
     eraseColor = '#f87171',
   } = options
@@ -47,8 +50,8 @@ export function attachAnnotationTools(map, options) {
   container.appendChild(cursor)
 
   const toImagePoint = (latlng) => [
-    Number(latlng.lng) - annotationOffset.x,
-    imageHeight - Number(latlng.lat) - annotationOffset.y,
+    Number(latlng.lng) - (maskCoordinateMode ? 0 : annotationOffset.x),
+    imageHeight - Number(latlng.lat) - (maskCoordinateMode ? 0 : annotationOffset.y),
   ]
 
   const brushRadiusScreen = () => Math.max(1.5, brushRadius * scaleNow())
@@ -118,6 +121,23 @@ export function attachAnnotationTools(map, options) {
     }
 
     if (captured.length === 0) return
+
+    if (onMaskEdit) {
+      const meta = { imageWidth, imageHeight }
+      if (tool === 'lasso') {
+        if (captured.length < 3) return
+        onMaskEdit({ kind: 'lasso', points: captured, erase: false, ...meta })
+        return
+      }
+      onMaskEdit({
+        kind: 'brush',
+        points: captured,
+        radius: brushRadius,
+        erase: erasing,
+        ...meta,
+      })
+      return
+    }
 
     const scale = scaleNow()
     if (tool === 'lasso') {
