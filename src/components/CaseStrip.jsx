@@ -1,11 +1,8 @@
 import {
   AlertTriangle,
   Check,
-  ChevronRight,
   Crosshair,
-  FolderTree,
   Layers3,
-  Link2,
   Loader2,
   Move3d,
   PencilRuler,
@@ -18,7 +15,6 @@ function formatSigned(value) {
 }
 
 export default function CaseStrip({
-  dataset,
   selectedGroup,
   annotation,
   annotationLoading,
@@ -39,72 +35,41 @@ export default function CaseStrip({
   annotationMode = false,
   onToggleAnnotationMode,
   manualAnnotationCount = 0,
+  registrationOpen = false,
+  onToggleRegistration,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
   const complete = Boolean(selectedGroup?.he && selectedGroup?.ihc)
-  const annotationCount = [
-    selectedGroup?.heGeojson,
-    selectedGroup?.ihcGeojson,
-  ].filter(Boolean).length
   const activeOffset = alignTarget === 'annotation' ? annotationOffset : imageOffset
   const canNudge = hasIhcImage || hasIhcAnnotation
 
   return (
-    <div className="flex h-[44px] shrink-0 items-center justify-between gap-4 border-b border-[#354257] bg-[#202124] px-4">
+    <div className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b border-[#354257] bg-[#202124] px-4">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="hidden items-center gap-1.5 text-[9px] uppercase tracking-[0.12em] text-[#69717c] 2xl:flex">
-          <FolderTree className="h-3.5 w-3.5 text-[#657b9f]" />
-          当前切片组
-        </span>
-        <span className="hidden h-3.5 w-px bg-[#3a3d44] 2xl:block" />
-        <span
-          className="hidden max-w-[180px] truncate text-[10px] text-[#767e89] lg:inline"
-          title={dataset?.name}
+        <button
+          type="button"
+          onClick={onToggleRegistration}
+          disabled={!canNudge}
+          aria-pressed={registrationOpen}
+          title={
+            !canNudge
+              ? '当前切片组没有可微调的 IHC 内容'
+              : registrationOpen
+                ? '收起配准：微调目标 / 锚点 / 偏移'
+                : '展开配准：微调目标 / 锚点配准 / 偏移'
+          }
+          className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+            registrationOpen
+              ? 'border-[#8a6430]/80 bg-[#4a3517]/85 text-[#f0c987]'
+              : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+          }`}
         >
-          {dataset?.name}
-        </span>
-        <ChevronRight className="hidden h-3 w-3 shrink-0 text-[#565d67] lg:block" />
-        <span
-          className="min-w-0 max-w-[200px] truncate text-[11.5px] font-medium text-[#d7dce4]"
-          title={selectedGroup?.fullLabel || selectedGroup?.label}
-        >
-          {selectedGroup?.label || '未选择切片组'}
-        </span>
+          <Crosshair className="h-3 w-3" strokeWidth={1.8} />
+          配准
+        </button>
 
-        {selectedGroup && (
-          <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-[2px] font-mono text-[7.5px] uppercase tracking-[0.05em] ${
-              complete
-                ? 'border-[#315842]/65 bg-[#1d362b]/55 text-[#7ed3ac]'
-                : 'border-[#655033]/70 bg-[#352b1d]/55 text-[#cda66d]'
-            }`}
-            title={
-              complete
-                ? 'HE / IHC 已成对匹配'
-                : !selectedGroup.he
-                  ? '当前切片组缺少 HE 切片'
-                  : '当前切片组缺少 IHC 切片'
-            }
-          >
-            {complete ? (
-              <Link2 className="h-2.5 w-2.5" />
-            ) : (
-              <AlertTriangle className="h-2.5 w-2.5" />
-            )}
-            {selectedGroup.isManual ? '手动配对' : complete ? '配对完成' : '单图'}
-          </span>
-        )}
-
-        {selectedGroup?.geojson && (
-          <span className="hidden shrink-0 items-center gap-1 rounded border border-[#294d40]/60 bg-[#1c3029]/45 px-1.5 py-[2px] font-mono text-[7.5px] uppercase tracking-[0.04em] text-[#76c7a6] xl:inline-flex">
-            GEOJSON{annotationCount > 1 ? ` ×${annotationCount}` : ''}
-          </span>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        {canNudge ? (
+        {registrationOpen && canNudge && (
           <>
             <div className="flex h-[26px] overflow-hidden rounded-md border border-[#394552] bg-[#252a30]">
               <button
@@ -152,30 +117,6 @@ export default function CaseStrip({
                 ) : null}
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={onToggleAnnotationMode}
-              disabled={!selectedGroup?.ihc}
-              title={
-                selectedGroup?.ihc
-                  ? '标注：自由套索 / 画笔 / 橡皮擦 / 细胞核 IHC 分级'
-                  : '标注需要该切片组包含 IHC 图像'
-              }
-              className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-                annotationMode
-                  ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
-                  : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
-              }`}
-            >
-              <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
-              标注
-              {manualAnnotationCount > 0 && (
-                <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
-                  {manualAnnotationCount}
-                </span>
-              )}
-            </button>
 
             <button
               type="button"
@@ -247,11 +188,33 @@ export default function CaseStrip({
               </button>
             </div>
           </>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 text-[9.5px] text-[#66707c]">
-            当前切片组没有可微调的 IHC 内容
-          </span>
         )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggleAnnotationMode}
+          disabled={!selectedGroup?.ihc}
+          title={
+            selectedGroup?.ihc
+              ? '标注：自由套索 / 画笔 / 橡皮擦 / 细胞核 IHC 分级'
+              : '标注需要该切片组包含 IHC 图像'
+          }
+          className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+            annotationMode
+              ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
+              : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+          }`}
+        >
+          <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
+          标注
+          {manualAnnotationCount > 0 && (
+            <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
+              {manualAnnotationCount}
+            </span>
+          )}
+        </button>
       </div>
     </div>
   )

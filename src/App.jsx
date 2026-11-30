@@ -4,6 +4,7 @@ import TopBar from './components/TopBar'
 import HelpDialog from './components/HelpDialog'
 import Sidebar from './components/Sidebar'
 import CaseStrip from './components/CaseStrip'
+import StatsPanel from './components/StatsPanel'
 import SliceViewer from './components/SliceViewer'
 import OverlayViewer from './components/OverlayViewer'
 import AnnotationBar from './components/AnnotationBar'
@@ -134,6 +135,8 @@ export default function App() {
   const [viewLayout, setViewLayout] = useState('split')
   const [topBarState, setTopBarState] = useState('full')
   const [sidebarState, setSidebarState] = useState('full')
+  const [registrationOpen, setRegistrationOpen] = useState(false)
+  const [statsOpen, setStatsOpen] = useState(true)
   const handleCycleTopBar = useCallback(() => {
     setTopBarState((value) => (value === 'full' ? 'compact' : 'full'))
   }, [])
@@ -255,6 +258,21 @@ export default function App() {
     })
     return map
   }, [ihcFeatures, ihcFeatureKeys])
+
+  const gradeStats = useMemo(() => {
+    if (!ihcFeatures?.length) return null
+    const counts = { negative: 0, weak: 0, moderate: 0, strong: 0 }
+    let manual = 0
+    ihcFeatures.forEach((_, index) => {
+      const key = ihcFeatureKeys[index]
+      const manualGrade = manualGrades[key]
+      if (Object.prototype.hasOwnProperty.call(manualGrades, key)) manual += 1
+      const gradeKey = manualGrade ?? (autoGrades[key] ? 'strong' : 'negative')
+      if (counts[gradeKey] === undefined) return
+      counts[gradeKey] += 1
+    })
+    return { total: ihcFeatures.length, counts, manual }
+  }, [ihcFeatures, ihcFeatureKeys, manualGrades, autoGrades])
   const groupHistory = selectedGroupId
     ? manualState.history[selectedGroupId]
     : null
@@ -598,6 +616,16 @@ export default function App() {
   const cancelAnchor = useCallback(() => {
     setAnchorMode(false)
     setAnchorPair(null)
+  }, [])
+
+  const handleToggleRegistration = useCallback(() => {
+    setRegistrationOpen((current) => {
+      if (current) {
+        setAnchorMode(false)
+        setAnchorPair(null)
+      }
+      return !current
+    })
   }, [])
 
   const finishAnchor = useCallback(() => {
@@ -1274,6 +1302,8 @@ export default function App() {
         onOpenHelp={() => setHelpOpen(true)}
         topBarState={topBarState}
         onCycleTopBar={handleCycleTopBar}
+        dataset={dataset}
+        selectedGroup={selectedGroup}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -1307,7 +1337,6 @@ export default function App() {
           {selectedGroup ? (
             <>
               <CaseStrip
-                dataset={dataset}
                 selectedGroup={selectedGroup}
                 annotation={resolvedIhcAnnotationFile}
                 annotationLoading={annotationLoading}
@@ -1328,6 +1357,8 @@ export default function App() {
                 annotationMode={annotationMode}
                 onToggleAnnotationMode={handleToggleAnnotationMode}
                 manualAnnotationCount={(manualRegion ? 1 : 0) + gradedCount}
+                registrationOpen={registrationOpen}
+                onToggleRegistration={handleToggleRegistration}
               />
 
               {annotationMode && viewLayout !== 'he-focus' && (
@@ -1483,6 +1514,15 @@ export default function App() {
             />
           )}
         </main>
+
+        {selectedGroup && (
+          <StatsPanel
+            groupLabel={selectedGroup?.label}
+            stats={gradeStats}
+            collapsed={!statsOpen}
+            onToggleCollapsed={() => setStatsOpen((value) => !value)}
+          />
+        )}
       </div>
 
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}

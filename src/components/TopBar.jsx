@@ -1,7 +1,10 @@
 import {
+  AlertTriangle,
+  ChevronRight,
   CircleHelp,
   Download,
   FolderPlus,
+  FolderTree,
   Link2,
   Loader2,
   PanelLeft,
@@ -66,11 +69,15 @@ export default function TopBar({
   onOpenHelp,
   topBarState = 'full',
   onCycleTopBar = () => {},
+  dataset = null,
+  selectedGroup = null,
 }) {
   const compact = topBarState === 'compact'
   const exportTitle = canExport
     ? `下载当前 IHC 配准后的 GeoJSON${exportFileName ? `：${exportFileName}` : ''}`
     : '当前病例没有可导出的 IHC GeoJSON 标注'
+  const groupComplete = Boolean(selectedGroup?.he && selectedGroup?.ihc)
+  const annotationCount = [selectedGroup?.heGeojson, selectedGroup?.ihcGeojson].filter(Boolean).length
 
   return (
     <header className={`relative z-30 flex shrink-0 items-stretch border-b border-[#354257] bg-[#252629] ${
@@ -283,6 +290,55 @@ export default function TopBar({
               </button>
 
             </>
+          )}
+
+          {selectedGroup && (
+            <div className="hidden min-w-0 items-center gap-1.5 lg:flex">
+              <span className="hidden h-4 w-px bg-[#3b3e45] xl:block" />
+              <span className="flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-[#333a43] bg-[#282b30] px-2">
+                <FolderTree className="h-3.5 w-3.5 shrink-0 text-[#657b9f]" />
+                <span
+                  className="hidden max-w-[160px] truncate text-[10px] text-[#767e89] 2xl:inline"
+                  title={dataset?.name}
+                >
+                  {dataset?.name}
+                </span>
+                <ChevronRight className="hidden h-3 w-3 shrink-0 text-[#565d67] 2xl:block" />
+                <span
+                  className="max-w-[180px] truncate text-[11px] font-medium text-[#d7dce4]"
+                  title={selectedGroup?.fullLabel || selectedGroup?.label}
+                >
+                  {selectedGroup?.label}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-[2px] font-mono text-[7.5px] uppercase tracking-[0.05em] ${
+                    groupComplete
+                      ? 'border-[#315842]/65 bg-[#1d362b]/55 text-[#7ed3ac]'
+                      : 'border-[#655033]/70 bg-[#352b1d]/55 text-[#cda66d]'
+                  }`}
+                  title={
+                    groupComplete
+                      ? 'HE / IHC 已成对匹配'
+                      : !selectedGroup?.he
+                        ? '当前切片组缺少 HE 切片'
+                        : '当前切片组缺少 IHC 切片'
+                  }
+                >
+                  {selectedGroup.isManual ? (
+                    '手动'
+                  ) : groupComplete ? (
+                    '配对'
+                  ) : (
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                  )}
+                </span>
+                {annotationCount > 0 && (
+                  <span className="hidden shrink-0 items-center gap-1 rounded border border-[#294d40]/60 bg-[#1c3029]/45 px-1.5 py-[2px] font-mono text-[7.5px] uppercase tracking-[0.04em] text-[#76c7a6] xl:inline-flex">
+                    GEOJSON{annotationCount > 1 ? ` ×${annotationCount}` : ''}
+                  </span>
+                )}
+              </span>
+            </div>
           )}
         </div>
 

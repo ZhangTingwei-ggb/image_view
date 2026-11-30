@@ -512,7 +512,7 @@ function DrawStep() {
 }
 
 /* ---------------- 细胞核分级 ---------------- */
-const GRADE_COLORS = ['#3b82f6', '#facc15', '#fb923c', '#ef4444']
+const GRADE_COLORS = ['#3b82f6', '#facc15', '#a78bfa', '#ef4444']
 const GRADE_LABELS = ['阴', '弱', '中', '强']
 function GradeStep() {
   const cells = useMemo(
@@ -540,7 +540,7 @@ function GradeStep() {
   return (
     <div className="flex flex-col">
       <p className="text-[10px] leading-5 text-[#8b96a5]">
-        选一个等级，然后点细胞核（可拖过多颗）赋级：阴=蓝、弱=黄、中=橙、强=红。
+        选一个等级，然后点细胞核（可拖过多颗）赋级：阴=蓝、弱=黄、中=紫、强=红。
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {GRADE_LABELS.map((label, index) => (
