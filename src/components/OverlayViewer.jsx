@@ -87,11 +87,15 @@ function OverlayViewer({
   onToggleAnnotationLayer,
   annotation = null,
   annotationFillOpacity = 0,
+  maskFile = null,
+  maskVisible = false,
+  maskOpacity = 0.45,
 }) {
   const mapNodeRef = useRef(null)
   const mapRef = useRef(null)
   const heImageLayerRef = useRef(null)
   const ihcImageLayerRef = useRef(null)
+  const maskLayerRef = useRef(null)
   const annotationLayerRefs = useRef({})
   const annotationRendererRefs = useRef({})
   const cursorFrameRef = useRef(0)
@@ -238,6 +242,13 @@ function OverlayViewer({
       pane.style.willChange = 'transform'
     })
 
+    // Tumor mask sits above both slide images and below vector annotations.
+    map.createPane('maskPane')
+    const maskPane = map.getPane('maskPane')
+    maskPane.style.zIndex = '300'
+    maskPane.style.pointerEvents = 'none'
+    maskPane.style.willChange = 'transform'
+
     map.setView([500, 500], -1, { animate: false })
     L.control
       .zoom({
@@ -294,6 +305,7 @@ function OverlayViewer({
       mapRef.current = null
       heImageLayerRef.current = null
       ihcImageLayerRef.current = null
+      maskLayerRef.current = null
       annotationLayerRefs.current = {}
       annotationRendererRefs.current = {}
       manualLayerRef.current = null
@@ -438,6 +450,45 @@ function OverlayViewer({
   useEffect(() => {
     ihcImageLayerRef.current?.setOpacity(ihcOpacity)
   }, [ihcOpacity, mapReady, ihcImage?.url])
+
+  // Tumor mask overlay, aligned to the HE/reference image grid.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    if (maskLayerRef.current && map.hasLayer(maskLayerRef.current)) {
+      map.removeLayer(maskLayerRef.current)
+      maskLayerRef.current = null
+    }
+    if (!maskVisible || !maskFile?.image?.url || !referenceImage?.url) {
+      return undefined
+    }
+
+    const layer = L.imageOverlay(maskFile.image.url, imageBounds(referenceImage), {
+      pane: 'maskPane',
+      interactive: false,
+      opacity: maskOpacity,
+      className: 'tumor-mask-overlay',
+      alt: '肿瘤组织 mask',
+    })
+    layer.addTo(map)
+    maskLayerRef.current = layer
+
+    return () => {
+      if (maskLayerRef.current === layer) maskLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+  }, [
+    mapReady,
+    maskVisible,
+    maskFile?.image?.url,
+    referenceImage?.url,
+    referenceImage?.width,
+    referenceImage?.height,
+  ])
+
+  useEffect(() => {
+    maskLayerRef.current?.setOpacity(maskOpacity)
+  }, [maskOpacity])
 
   useEffect(() => {
     const map = mapRef.current

@@ -7,6 +7,7 @@ import {
   Move3d,
   PencilRuler,
   RotateCcw,
+  Scan,
   X,
 } from 'lucide-react'
 
@@ -37,6 +38,11 @@ export default function CaseStrip({
   manualAnnotationCount = 0,
   registrationOpen = false,
   onToggleRegistration,
+  maskAvailable = false,
+  maskVisible = false,
+  maskOpacity = 0.45,
+  onToggleMask,
+  onMaskOpacityChange,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
@@ -45,8 +51,8 @@ export default function CaseStrip({
   const canNudge = hasIhcImage || hasIhcAnnotation
 
   return (
-    <div className="flex h-[44px] shrink-0 items-center justify-between gap-3 border-b border-[#354257] bg-[#202124] px-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <div className="flex h-[44px] shrink-0 items-center justify-end gap-3 border-b border-[#354257] bg-[#202124] px-4">
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={onToggleRegistration}
@@ -189,9 +195,54 @@ export default function CaseStrip({
             </div>
           </>
         )}
-      </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+        <div className="flex h-[26px] items-center gap-1.5">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={maskVisible}
+            aria-label="显示或隐藏肿瘤 mask"
+            onClick={onToggleMask}
+            disabled={!maskAvailable}
+            title={
+              maskAvailable
+                ? maskVisible
+                  ? '隐藏肿瘤组织 mask'
+                  : '在切片上叠加肿瘤组织 mask'
+                : '当前切片组没有肿瘤 mask 图片'
+            }
+            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              maskVisible
+                ? 'border-[#a45d80]/80 bg-[#432336]/85 text-[#f2b3cf]'
+                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+            }`}
+          >
+            <Scan className="h-3 w-3" strokeWidth={1.8} />
+            肿瘤 mask
+          </button>
+          {maskVisible && maskAvailable && (
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={maskOpacity}
+              aria-label="肿瘤 mask 透明度"
+              title={`mask 透明度 ${Math.round(maskOpacity * 100)}%`}
+              className="opacity-slider w-[62px]"
+              style={{
+                '--thumb-color': '#f472b6',
+                background: `linear-gradient(to right, #f472b6 0%, #f472b6 ${
+                  maskOpacity * 100
+                }%, rgba(255,255,255,0.12) ${
+                  maskOpacity * 100
+                }%, rgba(255,255,255,0.12) 100%)`,
+              }}
+              onChange={(event) => onMaskOpacityChange?.(event.target.value)}
+            />
+          )}
+        </div>
+
         <button
           type="button"
           onClick={onToggleAnnotationMode}

@@ -9,7 +9,8 @@ import {
 } from './grouping'
 import { normalizeGeoJSON } from './geojson'
 
-const SUPPORTED_EXTENSIONS = new Set(['tif', 'geojson'])
+const SUPPORTED_EXTENSIONS = new Set(['tif', 'png', 'geojson'])
+const MASK_DIR_SEGMENT = /^masks?$/i
 const SIDE_TOKEN = '(h\\s*&\\s*e|h_e|hes|he|ihc)'
 const IMAGE_ROLE_SEGMENT = new RegExp(
   `^(?:images?[_.-]?)?${SIDE_TOKEN}(?:[_.-]?(?:all|images?|tiles?|wsi|raw))?$`,
@@ -41,11 +42,12 @@ function pathSegments(filePath = '') {
     .filter(Boolean)
 }
 
-/** Role from the nearest explicit he/ or ihc/ directory, then filename. */
+/** Role from the nearest explicit he/, ihc/ or mask/ directory, then filename. */
 export function inferImageRole(file) {
   const dirs = pathSegments(file.webkitRelativePath || file.name).slice(0, -1)
   for (let index = dirs.length - 1; index >= 0; index -= 1) {
     const segment = dirs[index]
+    if (MASK_DIR_SEGMENT.test(segment)) return FILE_ROLE.MASK
     const match = segment.match(IMAGE_ROLE_SEGMENT)
     if (match) return sideOf(match[1])
   }
@@ -344,6 +346,78 @@ export async function decodeTiffFile(file) {
     const primaryMessage =
       primaryError instanceof Error ? primaryError.message : String(primaryError)
     throw new Error(`TIFF 解码失败：${primaryMessage}`)
+  }
+}
+
+async function loadImageSource(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file)
+    } catch (_) {
+      // Fall through to the HTMLImageElement path.
+    }
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return image
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/**
+ * Decode a binary tumor mask (0/255 PNG) into a transparent red overlay.
+ * The black background becomes fully transparent so it can sit on top of the
+ * slide instead of covering it. TIFF masks go through the normal TIFF decoder.
+ */
+export async function decodeMaskFile(file) {
+  if (getExtension(file.name) === 'tif') return decodeTiffFile(file)
+
+  const source = await loadImageSource(file)
+  const width = source.width || source.naturalWidth
+  const height = source.height || source.naturalHeight
+  if (!width || !height) throw new Error('肿瘤 mask 图像尺寸无效')
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  try {
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.drawImage(source, 0, 0)
+    if (typeof source.close === 'function') source.close()
+    const pixels = context.getImageData(0, 0, width, height)
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      const value = Math.max(
+        pixels.data[index],
+        pixels.data[index + 1],
+        pixels.data[index + 2],
+      )
+      if (value > 127) {
+        pixels.data[index] = 255
+        pixels.data[index + 1] = 77
+        pixels.data[index + 2] = 109
+        pixels.data[index + 3] = 255
+      } else {
+        pixels.data[index + 3] = 0
+      }
+    }
+    context.putImageData(pixels, 0, 0)
+    const blob = await canvasToBlob(canvas)
+    return {
+      url: URL.createObjectURL(blob),
+      width,
+      height,
+      previewWidth: width,
+      previewHeight: height,
+      frameCount: 1,
+      isPreview: false,
+    }
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
   }
 }
 

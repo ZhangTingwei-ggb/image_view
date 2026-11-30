@@ -109,11 +109,15 @@ function SliceViewer({
   onAnchorDrag,
   annotation = null,
   annotationFillOpacity = 0,
+  maskFile = null,
+  maskVisible = false,
+  maskOpacity = 0.45,
 }) {
   const meta = KIND_META[kind]
   const mapNodeRef = useRef(null)
   const mapRef = useRef(null)
   const imageLayerRef = useRef(null)
+  const maskLayerRef = useRef(null)
   const annotationLayerRefs = useRef({})
   const annotationRendererRefs = useRef({})
   const onMapReadyRef = useRef(onMapReady)
@@ -255,6 +259,13 @@ function SliceViewer({
       pane.style.willChange = 'transform'
     })
 
+    // Tumor mask sits above the slide and below the vector annotations.
+    map.createPane('maskPane')
+    const maskPane = map.getPane('maskPane')
+    maskPane.style.zIndex = '300'
+    maskPane.style.pointerEvents = 'none'
+    maskPane.style.willChange = 'transform'
+
     map.setView([500, 500], -1, { animate: false })
     L.control
       .zoom({
@@ -338,6 +349,7 @@ function SliceViewer({
       map.remove()
       mapRef.current = null
       imageLayerRef.current = null
+      maskLayerRef.current = null
       annotationLayerRefs.current = {}
       annotationRendererRefs.current = {}
       manualLayerRef.current = null
@@ -393,6 +405,41 @@ function SliceViewer({
       if (map.hasLayer(layer)) map.removeLayer(layer)
     }
   }, [mapReady, image?.url, image?.width, image?.height, imageFile?.name, meta.label])
+
+  // Tumor mask overlay. The mask PNG is already tinted with a transparent
+  // background by decodeMaskFile, so a plain imageOverlay is enough.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return undefined
+    if (maskLayerRef.current && map.hasLayer(maskLayerRef.current)) {
+      map.removeLayer(maskLayerRef.current)
+      maskLayerRef.current = null
+    }
+    if (!maskVisible || !maskFile?.image?.url || !image?.url) return undefined
+
+    const bounds = L.latLngBounds(
+      [0, 0],
+      [Number(image.height) || 1000, Number(image.width) || 1000],
+    )
+    const layer = L.imageOverlay(maskFile.image.url, bounds, {
+      pane: 'maskPane',
+      interactive: false,
+      opacity: maskOpacity,
+      className: 'tumor-mask-overlay',
+      alt: '肿瘤组织 mask',
+    })
+    layer.addTo(map)
+    maskLayerRef.current = layer
+
+    return () => {
+      if (maskLayerRef.current === layer) maskLayerRef.current = null
+      if (map.hasLayer(layer)) map.removeLayer(layer)
+    }
+  }, [mapReady, maskVisible, maskFile?.image?.url, image?.url, image?.width, image?.height])
+
+  useEffect(() => {
+    maskLayerRef.current?.setOpacity(maskOpacity)
+  }, [maskOpacity])
 
   useEffect(() => {
     const map = mapRef.current
@@ -754,14 +801,18 @@ function SliceViewer({
   useEffect(() => {
     const map = mapRef.current
     if (!mapReady || !map) return undefined
-    const pane = map.getPane('slidePane')
-    if (!pane) return undefined
+    const panes = ['slidePane', 'maskPane']
+      .map((id) => map.getPane(id))
+      .filter(Boolean)
+    if (!panes.length) return undefined
 
     const applyImageOffset = () => {
       const scale = map.options.crs.scale(map.getZoom())
       const x = imageOffset.x * scale
       const y = imageOffset.y * scale
-      pane.style.transform = `translate3d(${x}px, ${y}px, 0)`
+      panes.forEach((pane) => {
+        pane.style.transform = `translate3d(${x}px, ${y}px, 0)`
+      })
     }
 
     applyImageOffset()

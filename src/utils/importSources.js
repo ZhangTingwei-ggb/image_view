@@ -6,6 +6,7 @@ export const IMPORT_SLOT_KEYS = {
   HE_GEOJSON: 'heGeojson',
   IHC_IMAGES: 'ihcImages',
   IHC_GEOJSON: 'ihcGeojson',
+  MASK_IMAGES: 'maskImages',
 }
 
 async function readFileEntry(entry, path) {
@@ -97,10 +98,15 @@ export function classifyImportEntry(entry) {
     return null
   }
 
-  if (extension === 'tif') {
+  if (extension === 'tif' || extension === 'png') {
     const role = inferImageRole(pathAwareFile)
-    if (role === FILE_ROLE.HE) return IMPORT_SLOT_KEYS.HE_IMAGES
-    if (role === FILE_ROLE.IHC) return IMPORT_SLOT_KEYS.IHC_IMAGES
+    if (role === FILE_ROLE.MASK) return IMPORT_SLOT_KEYS.MASK_IMAGES
+    if (extension === 'tif' && role === FILE_ROLE.HE) {
+      return IMPORT_SLOT_KEYS.HE_IMAGES
+    }
+    if (extension === 'tif' && role === FILE_ROLE.IHC) {
+      return IMPORT_SLOT_KEYS.IHC_IMAGES
+    }
     return null
   }
 

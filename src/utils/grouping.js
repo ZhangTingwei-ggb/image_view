@@ -10,7 +10,7 @@
  *    a group can own one HE annotation and one IHC annotation.
  */
 
-const IMAGE_EXTENSIONS = /\.(tiff?|tif)$/i
+const IMAGE_EXTENSIONS = /\.(tiff?|tif|png)$/i
 const GEOJSON_EXTENSIONS = /\.(geojson|json)$/i
 const MODALITY_MARKER =
   /(^|[\s._-])(?:h\s*&\s*e|h_e|hes|he|ihc)(?:[\s._-]+tile)?(?=$|[\s._-])/gi
@@ -24,10 +24,14 @@ const TILE_ROOT =
   /^(.*?)[\s._-]*(?:(?:h\s*&\s*e|h_e|hes|he|ihc)[\s._-]*)?tile[\s._-]*cx-?\d+[\s._-]*cy-?\d+/i
 const ANNOTATION_SIDE_IHC = /(^|[\s._-])ihc(?=$|[\s._-])/i
 const ANNOTATION_SIDE_HE = /(^|[\s._-])(h\s*&\s*e|h_e|hes|he)(?=$|[\s._-])/i
+// <stem>_mask.png / mask/<stem>.png —— tumor tissue mask raster
+const MASK_SUFFIX = /(^|[\s._-])masks?$/i
+const MASK_DIR_SEGMENT = /^masks?$/i
 
 export const FILE_ROLE = {
   HE: 'he',
   IHC: 'ihc',
+  MASK: 'mask',
   GEOJSON: 'geojson',
   UNKNOWN: 'unknown',
 }
@@ -56,6 +60,7 @@ export function detectRole(fileName = '') {
   if (!IMAGE_EXTENSIONS.test(fileName)) return FILE_ROLE.UNKNOWN
 
   const stem = getBaseName(fileName).replace(/\.[^.]+$/, '')
+  if (MASK_SUFFIX.test(stem)) return FILE_ROLE.MASK
   if (ANNOTATION_SIDE_IHC.test(stem)) return FILE_ROLE.IHC
   if (ANNOTATION_SIDE_HE.test(stem)) return FILE_ROLE.HE
   return FILE_ROLE.UNKNOWN
@@ -303,6 +308,7 @@ function buildGroup(he, ihc, index) {
     geojson: null,
     heGeojson: null,
     ihcGeojson: null,
+    mask: null,
     annotations: { he: null, ihc: null },
     files: [he, ihc].filter(Boolean),
     folderPath: getDirectory((he || ihc)?.path || ''),
@@ -323,6 +329,7 @@ export function groupFiles(files = [], { forceSingleGroup = false } = {}) {
     (file) => file.role === FILE_ROLE.HE || file.role === FILE_ROLE.IHC,
   )
   const geojsonFiles = files.filter((file) => file.role === FILE_ROLE.GEOJSON)
+  const maskFiles = files.filter((file) => file.role === FILE_ROLE.MASK)
   const heFiles = images.filter((file) => file.role === FILE_ROLE.HE)
   const ihcFiles = images.filter((file) => file.role === FILE_ROLE.IHC)
   const manualSingle =
@@ -398,6 +405,34 @@ export function groupFiles(files = [], { forceSingleGroup = false } = {}) {
     usedIhc.add(ihc.id)
     groups.push(buildGroup(null, ihc, groups.length))
   })
+
+  // Tumor masks share the HE tile identity (same cx/cy in the file name), so
+  // they can be attached without any fuzzy matching.
+  const assignedMask = new Set()
+  if (maskFiles.length) {
+    const masksByTile = new Map()
+    maskFiles.forEach((mask) => {
+      const tile = getTileIdentity(mask)
+      if (!tile) return
+      if (!masksByTile.has(tile)) masksByTile.set(tile, [])
+      masksByTile.get(tile).push(mask)
+    })
+    groups.forEach((group) => {
+      const tile = getTileIdentity(group.he || group.ihc)
+      const candidates = tile ? masksByTile.get(tile) || [] : []
+      const mask = candidates.find((file) => !assignedMask.has(file.id))
+      if (!mask) return
+      assignedMask.add(mask.id)
+      group.mask = mask
+      group.files.push(mask)
+    })
+    if (groups.length === 1 && maskFiles.length === 1 && !groups[0].mask) {
+      const mask = maskFiles[0]
+      assignedMask.add(mask.id)
+      groups[0].mask = mask
+      groups[0].files.push(mask)
+    }
+  }
 
   const assignedGeo = new Set()
 
@@ -568,6 +603,8 @@ export function groupFiles(files = [], { forceSingleGroup = false } = {}) {
       he: heFiles.length,
       ihc: ihcFiles.length,
       geojson: geojsonFiles.length,
+      mask: maskFiles.length,
+      matchedMask: assignedMask.size,
       matchedGeojson: assignedGeo.size,
       duplicates: duplicates.length,
       pairs: groups.filter((group) => group.he && group.ihc).length,

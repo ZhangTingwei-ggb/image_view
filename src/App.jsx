@@ -15,6 +15,7 @@ import WorkspaceEmpty from './components/WorkspaceEmpty'
 import { createDemoDataset } from './data/demo'
 import { FILE_ROLE, groupFiles } from './utils/grouping'
 import {
+  decodeMaskFile,
   decodeTiffFile,
   getDatasetFolderName,
   parseGeoJSONFile,
@@ -62,11 +63,14 @@ const DROP_ROLE_CONFIG = {
     prefix: 'ihc_geo',
     annotationSide: FILE_ROLE.IHC,
   },
+  maskImages: { role: FILE_ROLE.MASK, prefix: 'mask', annotationSide: null },
 }
 
 function createDefaultLayerVisibility() {
   return {
-    he: { he: true, ihc: true },
+    // Each view starts focused on its own annotation: HE shows the HE
+    // outlines, IHC shows the IHC nuclei; the other layer can be toggled on.
+    he: { he: true, ihc: false },
     ihc: { he: false, ihc: true },
   }
 }
@@ -134,9 +138,9 @@ export default function App() {
   const [toasts, setToasts] = useState([])
   const [viewLayout, setViewLayout] = useState('split')
   const [topBarState, setTopBarState] = useState('full')
-  const [sidebarState, setSidebarState] = useState('full')
+  const [sidebarState, setSidebarState] = useState('compact')
   const [registrationOpen, setRegistrationOpen] = useState(false)
-  const [statsOpen, setStatsOpen] = useState(true)
+  const [statsOpen, setStatsOpen] = useState(false)
   const handleCycleTopBar = useCallback(() => {
     setTopBarState((value) => (value === 'full' ? 'compact' : 'full'))
   }, [])
@@ -145,6 +149,9 @@ export default function App() {
   }, [])
   const [overlayOpacity, setOverlayOpacity] = useState({ he: 1, ihc: 0.5 })
   const [annotationFillOpacity, setAnnotationFillOpacity] = useState(0)
+  // Tumor mask is a separate raster overlay, off by default.
+  const [maskVisible, setMaskVisible] = useState(false)
+  const [maskOpacity, setMaskOpacity] = useState(0.45)
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
   const [annotationMode, setAnnotationMode] = useState(false)
@@ -194,6 +201,10 @@ export default function App() {
   )
   const resolvedIhcFile = useMemo(
     () => resolveImageFile(selectedGroup?.ihc, imageCache),
+    [selectedGroup, imageCache],
+  )
+  const resolvedMaskFile = useMemo(
+    () => resolveImageFile(selectedGroup?.mask, imageCache),
     [selectedGroup, imageCache],
   )
   const ihcAnnotationDescriptor = useMemo(() => {
@@ -439,7 +450,8 @@ export default function App() {
     }
     setImageCache(imageCacheRef.current)
 
-    decodeTiffFile(file.file)
+    const decode = file.role === FILE_ROLE.MASK ? decodeMaskFile : decodeTiffFile
+    decode(file.file)
       .then((image) => {
         if (epoch !== datasetEpochRef.current) {
           URL.revokeObjectURL(image.url)
@@ -502,6 +514,7 @@ export default function App() {
     if (!selectedGroup) return
     ensureImageLoaded(selectedGroup.he)
     ensureImageLoaded(selectedGroup.ihc)
+    ensureImageLoaded(selectedGroup.mask)
     ensureGeojsonLoaded(selectedGroup.heGeojson)
     ensureGeojsonLoaded(ihcAnnotationDescriptor)
   }, [
@@ -588,8 +601,19 @@ export default function App() {
     setAnnotationFillOpacity(Math.min(1, Math.max(0, numeric)))
   }, [])
 
+  const handleToggleMask = useCallback(() => {
+    setMaskVisible((value) => !value)
+  }, [])
+
+  const handleChangeMaskOpacity = useCallback((value) => {
+    const numeric = Number(value)
+    if (!Number.isFinite(numeric)) return
+    setMaskOpacity(Math.min(1, Math.max(0, numeric)))
+  }, [])
+
   const handleToggleAnchorMode = useCallback(() => {
     setAnnotationMode(false)
+    setStatsOpen(false)
     setAnnotationTool('pointer')
     setAnchorMode((current) => !current)
     setAnchorPair(null)
@@ -660,15 +684,20 @@ export default function App() {
   }, [effectiveAlignTarget, selectedGroupId])
 
   const handleToggleAnnotationMode = useCallback(() => {
-    setAnnotationMode((current) => {
-      if (!current) {
-        setAnnotationTool('pointer')
-        setAnchorMode(false)
-        setAnchorPair(null)
-      }
-      return !current
-    })
-  }, [])
+    const next = !annotationMode
+    setAnnotationMode(next)
+    if (next) {
+      setAnnotationTool('pointer')
+      setAnchorMode(false)
+      setAnchorPair(null)
+      // Entering annotation mode reveals the grade colors (negative nuclei
+      // turn blue) and the cell statistics panel immediately.
+      setShowGrades(true)
+      setStatsOpen(true)
+    } else {
+      setStatsOpen(false)
+    }
+  }, [annotationMode])
 
   const handleSelectAnnotationTool = useCallback((tool) => {
     setAnnotationTool(tool)
@@ -1006,8 +1035,10 @@ export default function App() {
       setAnnotationMode(false)
       setAnnotationTool('pointer')
       setShowGrades(false)
+      setStatsOpen(false)
       dispatchManual({ type: 'reset' })
       setLayerVisibility(createDefaultLayerVisibility())
+      setMaskVisible(false)
       setSourcesDialogOpen(false)
       setSidebarOpen(false)
       setFitNonce((value) => value + 1)
@@ -1253,6 +1284,7 @@ export default function App() {
     setAnnotationMode(false)
     setAnnotationTool('pointer')
     setShowGrades(false)
+    setStatsOpen(false)
     dispatchManual({ type: 'reset' })
     setLayerVisibility(createDefaultLayerVisibility())
     setSidebarOpen(false)
@@ -1281,7 +1313,7 @@ export default function App() {
         multiple
         webkitdirectory=""
         directory=""
-        accept=".tif,.tiff,.geojson"
+        accept=".tif,.tiff,.png,.geojson"
         onChange={handleFolderSelection}
         className="hidden"
         aria-hidden="true"
@@ -1359,6 +1391,11 @@ export default function App() {
                 manualAnnotationCount={(manualRegion ? 1 : 0) + gradedCount}
                 registrationOpen={registrationOpen}
                 onToggleRegistration={handleToggleRegistration}
+                maskAvailable={Boolean(selectedGroup?.mask)}
+                maskVisible={maskVisible}
+                maskOpacity={maskOpacity}
+                onToggleMask={handleToggleMask}
+                onMaskOpacityChange={handleChangeMaskOpacity}
               />
 
               {annotationMode && viewLayout !== 'he-focus' && (
@@ -1405,6 +1442,9 @@ export default function App() {
                     onToggleAnnotationLayer={handleToggleHeViewLayer}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
+                    maskFile={resolvedMaskFile}
+                    maskVisible={maskVisible}
+                    maskOpacity={maskOpacity}
                   />
                 </div>
               ) : viewLayout === 'ihc-focus' || viewLayout === 'he-focus' ? (
@@ -1435,6 +1475,9 @@ export default function App() {
                       onAnchorDrag={handleAnchorDrag}
                       annotation={annotationEditing}
                       annotationFillOpacity={annotationFillOpacity}
+                      maskFile={resolvedMaskFile}
+                      maskVisible={maskVisible}
+                      maskOpacity={maskOpacity}
                     />
                   ) : (
                     <SliceViewer
@@ -1456,6 +1499,9 @@ export default function App() {
                       onAnchorDrag={handleAnchorDrag}
                       annotation={annotationEditing}
                       annotationFillOpacity={annotationFillOpacity}
+                      maskFile={resolvedMaskFile}
+                      maskVisible={maskVisible}
+                      maskOpacity={maskOpacity}
                     />
                   )}
                 </div>
@@ -1480,6 +1526,9 @@ export default function App() {
                     onAnchorDrag={handleAnchorDrag}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
+                    maskFile={resolvedMaskFile}
+                    maskVisible={maskVisible}
+                    maskOpacity={maskOpacity}
                   />
                   <SliceViewer
                     kind="ihc"
@@ -1502,6 +1551,9 @@ export default function App() {
                     onAnchorDrag={handleAnchorDrag}
                     annotation={annotationEditing}
                     annotationFillOpacity={annotationFillOpacity}
+                    maskFile={resolvedMaskFile}
+                    maskVisible={maskVisible}
+                    maskOpacity={maskOpacity}
                   />
                 </div>
               )}

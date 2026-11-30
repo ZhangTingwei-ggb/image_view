@@ -9,6 +9,7 @@ import {
   Link2,
   Loader2,
   Microscope,
+  Scan,
   UploadCloud,
   X,
 } from 'lucide-react'
@@ -66,6 +67,17 @@ const SLOTS = [
     required: false,
     extension: 'geojson',
   },
+  {
+    key: 'maskImages',
+    title: '肿瘤 mask',
+    description: '二值 PNG，叠加到切片上',
+    icon: Scan,
+    tone: 'violet',
+    prefix: 'mask',
+    role: FILE_ROLE.MASK,
+    required: false,
+    extension: 'png',
+  },
 ]
 
 const EMPTY_SELECTION = {
@@ -103,6 +115,13 @@ const TONE = {
     dot: 'bg-[#6dd5a9]',
     ring: 'ring-[#6dd5a9]/20',
   },
+  violet: {
+    card: 'border-[#4a3d5c] bg-[#26232c]',
+    selected: 'border-[#8b6db5] bg-[#2e263a]',
+    icon: 'border-[#5c4876] bg-[#322742] text-[#d0aef0]',
+    dot: 'bg-[#c69bea]',
+    ring: 'ring-[#c69bea]/20',
+  },
 }
 
 function getDatasetLabel(selections) {
@@ -137,7 +156,16 @@ function isManualPair(selections) {
 
 function slotAccepts(slot, file) {
   if (slot.extension === 'geojson') return getExtension(file.name) === 'geojson'
+  if (slot.extension === 'png') {
+    return ['png', 'tif'].includes(getExtension(file.name))
+  }
   return getExtension(file.name) === 'tif'
+}
+
+function slotAcceptAttr(slot) {
+  if (slot.extension === 'geojson') return '.geojson'
+  if (slot.extension === 'png') return '.png,.tif,.tiff'
+  return '.tif,.tiff'
 }
 
 export default function ImportSourcesDialog({
@@ -191,7 +219,9 @@ export default function ImportSourcesDialog({
               error ||
               (slot.role === FILE_ROLE.GEOJSON
                 ? '没有找到 .geojson 文件'
-                : '没有找到 .tif / .tiff 文件'),
+                : slot.extension === 'png'
+                  ? '没有找到 .png / .tif 文件'
+                  : '没有找到 .tif / .tiff 文件'),
           },
     }))
   }
@@ -333,7 +363,7 @@ export default function ImportSourcesDialog({
                 导入 HE / IHC 切片
               </h2>
               <p className="mt-1 text-[10px] leading-4 text-[#8993a1]">
-                选择四个目录或四个单文件，也可以直接拖入。目录模式自动按文件名配对，单文件模式作为一组手动配对。
+                选择 HE / IHC / 标注 / mask 目录或单文件，也可以直接拖入。目录模式自动按文件名配对，单文件模式作为一组手动配对。
               </p>
             </div>
           </div>
@@ -368,7 +398,7 @@ export default function ImportSourcesDialog({
             )}
             <div className="min-w-0">
               <div className="text-[10px] font-medium text-[#b9c9de]">
-                将四个文件夹或文件拖到这里，自动识别角色
+                将文件夹或文件拖到这里，自动识别角色
               </div>
               <div className="mt-0.5 text-[8.5px] leading-4 text-[#697687]">
                 也可以拖到下方对应卡片，或分别点击文件夹 / 单文件按钮选择。
@@ -432,7 +462,7 @@ export default function ImportSourcesDialog({
                     multiple
                     webkitdirectory=""
                     directory=""
-                    accept={slot.extension === 'geojson' ? '.geojson' : '.tif,.tiff'}
+                    accept={slotAcceptAttr(slot)}
                     className="hidden"
                     tabIndex={-1}
                     onChange={(event) => handleInput(slot, 'folder', event)}
@@ -442,7 +472,7 @@ export default function ImportSourcesDialog({
                       fileInputRefs.current[slot.key] = node
                     }}
                     type="file"
-                    accept={slot.extension === 'geojson' ? '.geojson' : '.tif,.tiff'}
+                    accept={slotAcceptAttr(slot)}
                     className="hidden"
                     tabIndex={-1}
                     onChange={(event) => handleInput(slot, 'file', event)}

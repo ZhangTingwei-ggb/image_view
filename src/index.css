@@ -357,6 +357,14 @@ input:focus-visible,
   will-change: opacity;
 }
 
+/* The generic leaflet-image-layer fade-in ends at opacity:1, which would
+   override the tumor mask slider. Keep the slice fade for base images only. */
+.tumor-mask-overlay {
+  animation: none;
+  box-shadow: none;
+  will-change: opacity;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Manual annotation tools                                                    */
 /* -------------------------------------------------------------------------- */
