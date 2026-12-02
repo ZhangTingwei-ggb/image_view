@@ -1,16 +1,17 @@
 import {
   CircleDot,
-  Download,
-  Eraser,
-  Lasso,
+  Droplets,
   MousePointer2,
-  Paintbrush,
   Redo2,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react'
 import { GRADE_ORDER, IHC_GRADES } from '../utils/annotations'
+import {
+  DAB_THRESHOLD_MAX,
+  DAB_THRESHOLD_STEP,
+} from '../utils/dabGrades'
 
 const TOOLS = [
   {
@@ -18,24 +19,6 @@ const TOOLS = [
     label: '浏览',
     title: '浏览 / 平移（不编辑）',
     icon: MousePointer2,
-  },
-  {
-    key: 'lasso',
-    label: '套索',
-    title: '按住左键沿肿瘤边缘拖动，松开自动闭合成多边形',
-    icon: Lasso,
-  },
-  {
-    key: 'brush',
-    label: '画笔',
-    title: '拖动涂抹区域；按住 Alt 临时切换为橡皮擦',
-    icon: Paintbrush,
-  },
-  {
-    key: 'eraser',
-    label: '橡皮',
-    title: '拖动擦除手动画出的区域',
-    icon: Eraser,
   },
   {
     key: 'cell',
@@ -57,8 +40,6 @@ const sliderThumb = (color) => ({
 export default function AnnotationBar({
   tool,
   onSelectTool,
-  brushRadius,
-  onBrushRadiusChange,
   activeGrade,
   onSelectGrade,
   showGrades,
@@ -66,31 +47,22 @@ export default function AnnotationBar({
   canGrade,
   annotationFillOpacity,
   onAnnotationFillOpacityChange,
-  regionCount,
+  dabThreshold,
+  onDabThresholdChange,
+  dabAvailable,
   gradedCount,
   canUndo,
   canRedo,
   onUndo,
   onRedo,
-  onClear,
-  onExportRegions,
-  canExportRegions,
-  maskEditing = false,
-  maskOpCount = 0,
-  canExportMask = false,
-  onExportMask,
+  onClearGrades,
   onClose,
 }) {
   const fillPercent = Math.round(annotationFillOpacity * 100)
-  const toolTitle = (item) => {
-    if (!maskEditing || !['lasso', 'brush', 'eraser'].includes(item.key)) {
-      return item.title
-    }
-    return `${item.title}（当前作用于肿瘤 mask 像素）`
-  }
+  const dabPercent = Math.round((dabThreshold / DAB_THRESHOLD_MAX) * 100)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-[#354257] bg-[#232529] px-2 py-1.5">
+    <div className="flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[#354257] bg-[#232529] px-2 py-1.5">
       <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] p-0.5">
         {TOOLS.map((item) => {
           const Icon = item.icon
@@ -103,8 +75,8 @@ export default function AnnotationBar({
               disabled={disabled}
               onClick={() => onSelectTool(item.key)}
               aria-pressed={active}
-              title={disabled ? '当前切片组没有可分级的 IHC GeoJSON' : toolTitle(item)}
-              className={`flex h-7 items-center gap-1 rounded px-1.5 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 md:gap-1.5 md:px-2 ${
+              title={disabled ? '当前切片组没有可分级的 IHC GeoJSON' : item.title}
+              className={`flex h-7 items-center gap-1 rounded px-1.5 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 md:gap-1 md:px-1.5 ${
                 active
                   ? 'bg-[#3d4557] text-[#e8ecf2] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                   : 'text-[#8f98a4] hover:bg-white/[0.04] hover:text-[#d2dded]'
@@ -118,7 +90,7 @@ export default function AnnotationBar({
       </div>
 
       <label
-        className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-2"
+        className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5"
         title="HE / IHC 标注轮廓内的填充透明度（0 表示只保留轮廓）"
       >
         <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">填充</span>
@@ -132,89 +104,98 @@ export default function AnnotationBar({
             onAnnotationFillOpacityChange(Number(event.target.value) / 100)
           }
           aria-label="标注填充不透明度"
-          className="opacity-slider w-[64px]"
+          className="opacity-slider w-[48px]"
           style={{
+            width: '48px',
             ...sliderThumb('#e879f9'),
             background: sliderBackground(fillPercent, 0, 100, '#a78bfa'),
           }}
         />
-        <span className="w-[28px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
+        <span className="w-[24px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
           {fillPercent}%
         </span>
       </label>
 
-      {(tool === 'brush' || tool === 'eraser') && (
-        <div
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-2"
-          title={`画笔大小：${brushRadius} 图像像素（按住 Alt 临时切换为橡皮）`}
-        >
-          <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">笔刷</span>
-          <input
-            type="range"
-            min="4"
-            max="120"
-            step="2"
-            value={brushRadius}
-            onChange={(event) => onBrushRadiusChange(Number(event.target.value))}
-            aria-label="画笔大小（图像像素）"
-            className="opacity-slider w-[72px]"
-            style={{
-              ...sliderThumb('#c4b5fd'),
-              background: sliderBackground(brushRadius, 4, 120, '#8b7bf0'),
-            }}
-          />
-          <span className="w-[34px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
-            {brushRadius}px
-          </span>
-        </div>
-      )}
+      <label
+        className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 ${
+          dabAvailable
+            ? 'border-[#6d4256]/80 bg-[#32222c]'
+            : 'border-[#3d4652] bg-[#2b2e33] opacity-50'
+        }`}
+        title={
+          dabAvailable
+            ? 'DAB 阳性阈值：细胞 DAB 光密度 >= 该值判为阳性（3+ 红），否则阴性（蓝）'
+            : '当前标注没有 DAB 指标，需要先运行带 --viewer-metrics 的切割/判定流程'
+        }
+      >
+        <Droplets className="h-3.5 w-3.5 shrink-0 text-[#eab7cd]" strokeWidth={1.7} />
+        <span className="whitespace-nowrap text-[9.5px] text-[#d9b9c9]">DAB</span>
+        <input
+          type="range"
+          min="0"
+          max={DAB_THRESHOLD_MAX}
+          step={DAB_THRESHOLD_STEP}
+          value={dabThreshold}
+          disabled={!dabAvailable}
+          onChange={(event) => onDabThresholdChange(event.target.value)}
+          aria-label="DAB 阳性阈值"
+          className="opacity-slider w-[64px]"
+          style={{
+            width: '64px',
+            ...sliderThumb('#f472b6'),
+            background: sliderBackground(dabPercent, 0, 100, '#ef4444'),
+          }}
+        />
+        <span className="w-[32px] shrink-0 text-right font-mono text-[9px] text-[#efc3d3]">
+          {dabThreshold.toFixed(3)}
+        </span>
+      </label>
 
-      {tool === 'cell' && (
-        <div
-          className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-2"
-          title="阳性等级：1–4 选择，Alt 清除手动等级"
-        >
-          <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">
-            阳性
-          </span>
-          <div className="flex items-center">
-            {GRADE_ORDER.map((key) => {
-              const grade = IHC_GRADES[key]
-              const active = activeGrade === key
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => onSelectGrade(key)}
-                  aria-pressed={active}
-                  title={`${grade.label}（${grade.short}） · 快捷键 ${
-                    GRADE_ORDER.indexOf(key) + 1
-                  }`}
-                  className={`flex h-6 items-center gap-1 rounded border px-1 text-[9.5px] transition-colors ${
-                    active
-                      ? 'border-white/25 bg-white/[0.07] text-[#e8ecf2]'
-                      : 'border-transparent text-[#8f9aa8] hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm"
-                    style={{ backgroundColor: grade.color }}
-                  />
-                  <span className="hidden lg:inline">{grade.label}</span>
-                  <span className="lg:hidden">{grade.short}</span>
-                </button>
-              )
-            })}
-          </div>
+      <div
+        className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5"
+        title="手动等级：1–4 选择，Alt 点击/拖过清除；选等级会自动切到细胞核工具"
+      >
+        <span className="hidden whitespace-nowrap text-[9.5px] text-[#9aa6b4] lg:inline">
+          手动等级
+        </span>
+        <div className="flex items-center">
+          {GRADE_ORDER.map((key) => {
+            const grade = IHC_GRADES[key]
+            const active = activeGrade === key
+            return (
+              <button
+                key={key}
+                type="button"
+                disabled={!canGrade}
+                onClick={() => onSelectGrade(key)}
+                aria-pressed={active}
+                title={`${grade.label}（${grade.short}） · 快捷键 ${
+                  GRADE_ORDER.indexOf(key) + 1
+                }`}
+                className={`flex h-6 items-center gap-1 rounded border px-1 text-[9.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                  active
+                    ? 'border-white/25 bg-white/[0.07] text-[#e8ecf2]'
+                    : 'border-transparent text-[#8f9aa8] hover:bg-white/[0.05]'
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-sm"
+                  style={{ backgroundColor: grade.color }}
+                />
+                <span className="hidden lg:inline">{grade.label}</span>
+                <span className="lg:hidden">{grade.short}</span>
+              </button>
+            )
+          })}
         </div>
-      )}
+      </div>
 
       <button
         type="button"
         onClick={onToggleShowGrades}
         aria-pressed={showGrades}
         title="按 IHC 阳性等级给细胞核着色"
-        className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2 font-mono text-[9px] transition-colors ${
+        className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 font-mono text-[9px] transition-colors ${
           showGrades
             ? 'border-[#6d5bd0]/70 bg-[#2d2748]/80 text-[#c9bdf5]'
             : 'border-[#3d4652] bg-[#2b2e33] text-[#8f98a4] hover:text-[#c7d2e2]'
@@ -229,10 +210,11 @@ export default function AnnotationBar({
             />
           ))}
         </span>
-        <span className="hidden sm:inline">核等级着色</span>
+        <span className="hidden lg:inline">核等级着色</span>
+        <span className="lg:hidden">着色</span>
       </button>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={onUndo}
@@ -255,41 +237,15 @@ export default function AnnotationBar({
         </button>
         <button
           type="button"
-          onClick={onClear}
-          disabled={!regionCount && !gradedCount && !maskOpCount}
-          title={
-            maskEditing
-              ? '清除当前切片组对肿瘤 mask 的全部涂改（可撤销）'
-              : '清空当前切片组的手动标注与分级'
-          }
+          onClick={onClearGrades}
+          disabled={!gradedCount}
+          title="清除当前切片组的手动细胞核分级（可撤销）"
+          aria-label="清空分级"
           className="flex h-7 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5 text-[9.5px] text-[#9aa5b3] transition-colors hover:border-[#8a4a4a] hover:text-[#f0b0b0] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden sm:inline">清空</span>
+          <span className="hidden lg:inline">清空分级</span>
         </button>
-        <button
-          type="button"
-          onClick={onExportRegions}
-          disabled={!canExportRegions}
-          title="导出当前切片组的手动肿瘤区域（GeoJSON）"
-          className="flex h-7 items-center gap-1 rounded-md border border-[#4b5a74] bg-[#2f3745] px-1.5 text-[9.5px] text-[#c5d2e4] transition-colors hover:border-[#6884ab] hover:text-[#e2ebf7] disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden sm:inline">导出</span>
-        </button>
-
-        {maskEditing && (
-          <button
-            type="button"
-            onClick={onExportMask}
-            disabled={!canExportMask}
-            title="导出涂改后的肿瘤 mask（灰度 PNG：肿瘤 255 / 背景 0）"
-            className="flex h-7 items-center gap-1 rounded-md border border-[#6c4256] bg-[#382330] px-1.5 text-[9.5px] text-[#eab7cd] transition-colors hover:border-[#9b6380] hover:text-[#f8d6e5] disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
-            <span className="hidden sm:inline">导出 Mask</span>
-          </button>
-        )}
 
         <button
           type="button"

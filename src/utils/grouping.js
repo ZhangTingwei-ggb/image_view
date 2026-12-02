@@ -55,6 +55,13 @@ export function getDirectory(path = '') {
   return parts.join('/')
 }
 
+/** DAB-enriched GeoJSONs in viewer_geo/ win over the QuPath judged copies. */
+function isViewerGeo(file) {
+  return String(file?.path || file?.name || '')
+    .split(/[\\/]/)
+    .some((segment) => /^viewer[-_]?geo$/i.test(segment))
+}
+
 export function detectRole(fileName = '') {
   if (GEOJSON_EXTENSIONS.test(fileName)) return FILE_ROLE.GEOJSON
   if (!IMAGE_EXTENSIONS.test(fileName)) return FILE_ROLE.UNKNOWN
@@ -328,7 +335,21 @@ export function groupFiles(files = [], { forceSingleGroup = false } = {}) {
   const images = files.filter(
     (file) => file.role === FILE_ROLE.HE || file.role === FILE_ROLE.IHC,
   )
-  const geojsonFiles = files.filter((file) => file.role === FILE_ROLE.GEOJSON)
+  // viewer_geo/ files carry per-cell DAB metrics for live thresholding. Assign
+  // them before the plain he_geo/ihc_geo/ or duplicated backup copies.
+  const geojsonFiles = files
+    .filter((file) => file.role === FILE_ROLE.GEOJSON)
+    .sort((a, b) => {
+      const priority = Number(isViewerGeo(b)) - Number(isViewerGeo(a))
+      return (
+        priority ||
+        String(a.path || a.name).localeCompare(
+          String(b.path || b.name),
+          'zh-CN',
+          { numeric: true },
+        )
+      )
+    })
   const maskFiles = files.filter((file) => file.role === FILE_ROLE.MASK)
   const heFiles = images.filter((file) => file.role === FILE_ROLE.HE)
   const ihcFiles = images.filter((file) => file.role === FILE_ROLE.IHC)

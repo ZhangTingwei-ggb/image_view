@@ -174,6 +174,7 @@ function SliceViewer({
   gradesRef.current = annotationGrades
   const autoGradesRef = useRef(annotationAutoGrades)
   autoGradesRef.current = annotationAutoGrades
+  const prevAutoGradesRef = useRef(annotationAutoGrades)
 
   const availableLayers = useMemo(
     () => annotationLayers.filter((layer) => Boolean(layer.file)),
@@ -676,6 +677,7 @@ function SliceViewer({
     layer.addTo(map)
     gradeLayerRef.current = layer
     prevGradesRef.current = { ...gradesRef.current }
+    prevAutoGradesRef.current = { ...autoGradesRef.current }
 
     return () => {
       gradingRef.current = false
@@ -694,30 +696,38 @@ function SliceViewer({
     ihcLayerData,
   ])
 
-  // Recolor only the nuclei whose grade changed so dragging stays smooth.
+  // Recolor only the nuclei whose manual or DAB auto grade changed so
+  // dragging the threshold stays smooth without rebuilding the layer.
   useEffect(() => {
     const layer = gradeLayerRef.current
     if (!layer) return
     const previous = prevGradesRef.current
     const next = gradesRef.current
-    const changedKeys = []
-    const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
-    keys.forEach((key) => {
-      if (previous[key] !== next[key]) changedKeys.push(key)
+    const prevAuto = prevAutoGradesRef.current
+    const nextAuto = autoGradesRef.current
+    const changed = new Set()
+    const manualKeys = new Set([...Object.keys(previous), ...Object.keys(next)])
+    manualKeys.forEach((key) => {
+      if (previous[key] !== next[key]) changed.add(key)
     })
-    if (!changedKeys.length) return
+    const autoKeys = new Set([...Object.keys(prevAuto), ...Object.keys(nextAuto)])
+    autoKeys.forEach((key) => {
+      if (prevAuto[key] !== nextAuto[key]) changed.add(key)
+    })
+    if (!changed.size) return
 
-    if (changedKeys.length > 150) {
+    if (changed.size > 150) {
       layer.setStyle((feature) =>
-        gradePathStyle(next[feature.__annotationKey] ?? autoGradesRef.current[feature.__annotationKey] ?? 'negative', fillOpacityRef.current),
+        gradePathStyle(next[feature.__annotationKey] ?? nextAuto[feature.__annotationKey] ?? 'negative', fillOpacityRef.current),
       )
     } else {
-      changedKeys.forEach((key) => {
-        gradePathsRef.current.get(key)?.setStyle(gradePathStyle(next[key] ?? autoGradesRef.current[key] ?? 'negative', fillOpacityRef.current))
+      changed.forEach((key) => {
+        gradePathsRef.current.get(key)?.setStyle(gradePathStyle(next[key] ?? nextAuto[key] ?? 'negative', fillOpacityRef.current))
       })
     }
     prevGradesRef.current = { ...next }
-  }, [annotationGrades, gradeDisplay])
+    prevAutoGradesRef.current = { ...nextAuto }
+  }, [annotationGrades, annotationAutoGrades, gradeDisplay])
 
   // Respond to the UI fill-opacity control without recreating layers.
   useEffect(() => {

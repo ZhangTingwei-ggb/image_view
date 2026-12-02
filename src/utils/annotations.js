@@ -415,13 +415,23 @@ export function pointInRegions(point, regions = []) {
  */
 export function applyGradesToFeatureCollection(
   data,
-  { keys = [], grades = {}, regions = [], autoGrades = {} } = {},
+  { keys = [], grades = {}, regions = [], autoGrades = {}, dabThreshold = null } = {},
 ) {
   if (!data?.features) return data
   const clone =
     typeof structuredClone === 'function'
       ? structuredClone(data)
       : JSON.parse(JSON.stringify(data))
+
+  const hasThreshold =
+    dabThreshold !== null && dabThreshold !== undefined && Number.isFinite(Number(dabThreshold))
+  const threshold = hasThreshold ? Number(dabThreshold) : null
+  if (hasThreshold) {
+    clone.properties = {
+      ...(clone.properties || {}),
+      ihc_dab_threshold: threshold,
+    }
+  }
 
   const flatRegions = regions.map((region) => region?.geometry || region)
 
@@ -444,6 +454,7 @@ export function applyGradesToFeatureCollection(
         ihc_grade_manual: manual,
         ihc_grade_auto: Boolean(autoGrades[key]),
         in_tumor_region: inTumorRegion,
+        ...(hasThreshold ? { ihc_dab_threshold: threshold } : {}),
       },
     }
   })

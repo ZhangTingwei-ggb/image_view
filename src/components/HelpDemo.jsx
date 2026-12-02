@@ -17,7 +17,7 @@ const STEPS = [
   { key: 'layout', title: '视图布局', icon: Layers3 },
   { key: 'align', title: '对齐标测', icon: Move3d },
   { key: 'anchor', title: '锚点配准', icon: Crosshair },
-  { key: 'draw', title: '标注肿瘤', icon: Lasso },
+  { key: 'draw', title: 'Mask', icon: Lasso },
   { key: 'grade', title: '细胞核分级', icon: CircleDot },
   { key: 'export', title: '导出', icon: Download },
 ]
@@ -118,7 +118,7 @@ function ImportStep() {
 const LAYOUTS = [
   { key: 'split', label: '2 View', detail: '左右双屏，HE / IHC 各一块画布，缩放与平移联动。' },
   { key: 'overlay', label: '叠加', detail: '单块画布上下叠放，HE 在下、IHC 在上，可分别调透明度。' },
-  { key: 'he', label: 'HE 专注', detail: '只看 HE，适合勾画肿瘤区域。' },
+  { key: 'he', label: 'HE 专注', detail: '只看 HE，仍可调 DAB 阈值观察 HE 匹配颜色。' },
   { key: 'ihc', label: 'IHC 专注', detail: '只看 IHC，适合逐颗细胞核分级。' },
 ]
 
@@ -405,7 +405,7 @@ function AnchorStep() {
   )
 }
 
-/* ---------------- 套索标注肿瘤 ---------------- */
+/* ---------------- Mask 套索编辑 ---------------- */
 function DrawStep() {
   const ref = useRef(null)
   const [points, setPoints] = useState([])
@@ -441,11 +441,11 @@ function DrawStep() {
   return (
     <div className="flex flex-col">
       <p className="text-[10px] leading-5 text-[#8b96a5]">
-        选“套索”工具，按住左键沿肿瘤边缘拖一圈，松开自动闭合成多边形。
+        点 CaseStrip 的“Mask”，选“套索”，按住左键沿肿瘤边缘拖一圈，松开自动闭合并涂入 Mask。
         在这里沿虚线框选 HE 里的肿瘤：
       </p>
       <Canvas
-        label="套索标注演示"
+        label="Mask 套索演示"
         svgRef={ref}
         style={{ cursor: 'crosshair' }}
         onPointerDown={(event) => {
@@ -497,7 +497,7 @@ function DrawStep() {
       </Canvas>
       <div className="mt-2 flex items-center justify-between px-1">
         <span className={`text-[10px] ${done ? 'text-[#6ee7b7]' : 'text-[#8b96a5]'}`}>
-          {done ? '完成！手动区域是一整块合并后的轮廓。' : '在 HE 图里沿虚线拖一圈试试'}
+          {done ? '完成！涂改会写入 Mask，可撤销 / 重做 / 导出。' : '在 HE 图里沿虚线拖一圈试试'}
         </span>
         <button
           type="button"
@@ -605,7 +605,8 @@ function ExportStep() {
           ['ihc_grade_label', '中文等级名'],
           ['ihc_grade_color', '等级颜色'],
           ['ihc_grade_manual', '是否手动分级'],
-          ['in_tumor_region', '是否在肿瘤区域内'],
+          ['ihc_grade_auto', '是否由 DAB 阈值自动判阳'],
+          ['ihc_dab_threshold', '导出时的 DAB 阈值'],
         ].map(([key, value]) => (
           <div
             key={key}
@@ -622,12 +623,12 @@ function ExportStep() {
   "properties": {
     "ihc_grade": "strong",
     "ihc_grade_color": "#ef4444",
-    "in_tumor_region": true
+    "ihc_dab_threshold": 0.02
   }
 }`}
       </pre>
       <p className="text-[9.5px] leading-4 text-[#8b96a5]">
-        导入肿瘤 mask 的切片组还能在标注栏用套索 / 画笔 / 橡皮涂改 mask，
+        导入 Mask 的切片组可在 Mask 面板用套索 / 画笔 / 橡皮涂改，
         再点“导出 Mask”下载灰度二值 PNG（肿瘤 255 / 背景 0）。
       </p>
     </div>

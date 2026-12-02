@@ -8,6 +8,7 @@ import StatsPanel from './components/StatsPanel'
 import SliceViewer from './components/SliceViewer'
 import OverlayViewer from './components/OverlayViewer'
 import AnnotationBar from './components/AnnotationBar'
+import MaskBar from './components/MaskBar'
 import ToastViewport from './components/ToastViewport'
 import ImportOverlay from './components/ImportOverlay'
 import ImportSourcesDialog from './components/ImportSourcesDialog'
@@ -28,10 +29,18 @@ import {
 import {
   applyGradesToFeatureCollection,
   buildFeatureKeys,
-  buildManualAnnotationCollection,
   GRADE_ORDER,
   isPositiveClassification,
 } from './utils/annotations'
+import {
+  applyDabToHeData,
+  clampDabThreshold,
+  computeIhcAutoGrades,
+  DAB_THRESHOLD_DEFAULT,
+  DAB_THRESHOLD_STEP,
+  hasDabMetrics,
+  isDabPositive,
+} from './utils/dabGrades'
 import {
   getGroupAnnotations,
   manualAnnotationsReducer,
@@ -160,7 +169,10 @@ export default function App() {
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
   const [annotationMode, setAnnotationMode] = useState(false)
+  const [maskMode, setMaskMode] = useState(false)
+  const [dabThreshold, setDabThreshold] = useState(DAB_THRESHOLD_DEFAULT)
   const [annotationTool, setAnnotationTool] = useState('pointer')
+  const [maskTool, setMaskTool] = useState('lasso')
   const [brushRadius, setBrushRadius] = useState(24)
   const [activeGrade, setActiveGrade] = useState('negative')
   const [showGrades, setShowGrades] = useState(false)
@@ -251,10 +263,6 @@ export default function App() {
   )
 
   const selectedAnnotations = getGroupAnnotations(manualState, selectedGroupId)
-  const manualRegion = selectedAnnotations.region
-  const manualRegionList = manualRegion
-    ? [{ id: 'manual-region', geometry: manualRegion }]
-    : []
   const manualGrades = selectedAnnotations.grades
   const gradedCount = Object.keys(manualGrades).length
 
@@ -282,18 +290,57 @@ export default function App() {
     () => (ihcFeatures ? buildFeatureKeys(ihcFeatures) : []),
     [ihcFeatures],
   )
-  // Imported IHC geojson positive cells (IHC: Positive / HE: Positive) feed
-  // the grade layer as default strong/red until the user overrides them.
+  // viewer_geo/ GeoJSONs carry per-cell DAB metrics; the slider only repeats
+  // the final comparison, so grading stays instant.
+  const dabAvailable = useMemo(
+    () => Boolean(ihcFeatures && hasDabMetrics(ihcFeatures)),
+    [ihcFeatures],
+  )
+  // DAB auto-grades are the default strong/negative classification; manual
+  // grades stored in the annotation state still take precedence. Datasets
+  // produced before viewer_geo/ existed fall back to the imported Positive
+  // classification so old judged GeoJSON still displays its positives.
   const autoGrades = useMemo(() => {
+    if (!ihcFeatures) return {}
+    if (dabAvailable) {
+      return computeIhcAutoGrades(ihcFeatures, ihcFeatureKeys, dabThreshold)
+    }
     const map = {}
-    if (!ihcFeatures) return map
     ihcFeatures.forEach((feature, index) => {
-      if (isPositiveClassification(feature)) {
-        map[ihcFeatureKeys[index]] = 'strong'
-      }
+      if (isPositiveClassification(feature)) map[ihcFeatureKeys[index]] = 'strong'
     })
     return map
-  }, [ihcFeatures, ihcFeatureKeys])
+  }, [dabAvailable, ihcFeatures, ihcFeatureKeys, dabThreshold])
+  const positiveIhcKeySet = useMemo(() => {
+    const set = new Set()
+    if (!ihcFeatures) return set
+    ihcFeatures.forEach((feature, index) => {
+      if (!isDabPositive(feature, dabThreshold)) return
+      set.add(ihcFeatureKeys[index])
+      const name = feature?.properties?.name
+      if (name) set.add(String(name))
+    })
+    return set
+  }, [ihcFeatures, ihcFeatureKeys, dabThreshold])
+
+  const dabHeData = useMemo(
+    () => applyDabToHeData(resolvedHeAnnotationFile?.geojson, positiveIhcKeySet),
+    [resolvedHeAnnotationFile?.geojson, positiveIhcKeySet],
+  )
+  // HE colors follow the matched IHC threshold. The IHC annotation layer stays
+  // untouched and the dedicated grade layer recolors nuclei in place, so
+  // dragging the slider never rebuilds the 2000+ polygon IHC layer.
+  const dabHeFile = useMemo(() => {
+    const rawHe = resolvedHeAnnotationFile?.geojson
+    if (!resolvedHeAnnotationFile || !dabHeData || dabHeData === rawHe) {
+      return resolvedHeAnnotationFile
+    }
+    return {
+      ...resolvedHeAnnotationFile,
+      id: `${resolvedHeAnnotationFile.id || 'he'}@dab:${dabThreshold}`,
+      geojson: dabHeData,
+    }
+  }, [dabHeData, dabThreshold, resolvedHeAnnotationFile])
 
   const gradeStats = useMemo(() => {
     if (!ihcFeatures?.length) return null
@@ -328,7 +375,7 @@ export default function App() {
     () => [
       {
         key: 'he',
-        file: resolvedHeAnnotationFile,
+        file: dabHeFile,
         visible: layerVisibility.he.he,
       },
       {
@@ -338,7 +385,7 @@ export default function App() {
       },
     ],
     [
-      resolvedHeAnnotationFile,
+      dabHeFile,
       resolvedIhcAnnotationFile,
       layerVisibility.he.he,
       layerVisibility.he.ihc,
@@ -349,7 +396,7 @@ export default function App() {
     () => [
       {
         key: 'he',
-        file: resolvedHeAnnotationFile,
+        file: dabHeFile,
         visible: layerVisibility.ihc.he,
       },
       {
@@ -359,7 +406,7 @@ export default function App() {
       },
     ],
     [
-      resolvedHeAnnotationFile,
+      dabHeFile,
       resolvedIhcAnnotationFile,
       layerVisibility.ihc.he,
       layerVisibility.ihc.ihc,
@@ -586,9 +633,12 @@ export default function App() {
   const handleSelectGroup = useCallback(
     (id) => {
       if (id === selectedGroupId) return
-      if (!dataset.groups.some((group) => group.id === id)) return
+      const nextGroup = dataset.groups.find((group) => group.id === id)
+      if (!nextGroup) return
       setAnchorMode(false)
       setAnchorPair(null)
+      // Mask editing only applies to patches that actually carry a mask.
+      if (!nextGroup.mask) setMaskMode(false)
       setSelectedGroupId(id)
       setSidebarOpen(false)
       setFitNonce((value) => value + 1)
@@ -638,6 +688,7 @@ export default function App() {
 
   const handleToggleAnchorMode = useCallback(() => {
     setAnnotationMode(false)
+    setMaskMode(false)
     setStatsOpen(false)
     setAnnotationTool('pointer')
     setAnchorMode((current) => !current)
@@ -712,18 +763,41 @@ export default function App() {
     const next = !annotationMode
     setAnnotationMode(next)
     if (next) {
+      // Annotation and mask editing are mutually exclusive toolbar modes.
+      setMaskMode(false)
       setAnnotationTool('pointer')
       setAnchorMode(false)
       setAnchorPair(null)
-      // Entering annotation mode reveals the grade colors (negative nuclei
-      // turn blue) and the cell statistics panel immediately.
+      // Entering annotation mode reveals the grade colors (DAB-negative nuclei
+      // turn blue) and the cell statistics panel immediately. Mask display is
+      // left untouched: it stays off until the user opens the Mask panel.
       setShowGrades(true)
       setStatsOpen(true)
-      if (selectedGroup?.mask) setMaskVisible(true)
     } else {
       setStatsOpen(false)
     }
-  }, [annotationMode, selectedGroup?.mask])
+  }, [annotationMode])
+
+  const handleToggleMaskMode = useCallback(() => {
+    const next = !maskMode
+    setMaskMode(next)
+    if (!next) return
+    setAnnotationMode(false)
+    setStatsOpen(false)
+    setAnchorMode(false)
+    setAnchorPair(null)
+    setMaskVisible(true)
+    if (!['lasso', 'brush', 'eraser'].includes(maskTool)) setMaskTool('lasso')
+    // The overlay pane is a blended single map; mask strokes need a real side.
+    if (viewLayout === 'overlay') {
+      setViewLayout('split')
+      setFitNonce((value) => value + 1)
+    }
+  }, [maskMode, maskTool, viewLayout])
+
+  const handleDabThresholdChange = useCallback((value) => {
+    setDabThreshold(clampDabThreshold(value))
+  }, [])
 
   const handleSelectAnnotationTool = useCallback((tool) => {
     setAnnotationTool(tool)
@@ -733,32 +807,14 @@ export default function App() {
   const handleSelectGrade = useCallback((gradeKey) => {
     setActiveGrade(gradeKey)
     setShowGrades(true)
+    // Choosing a grade means the user is about to grade nuclei.
+    setAnnotationTool('cell')
   }, [])
 
-  const handleAddRegion = useCallback(
-    (geometry, meta) => {
-      if (!selectedGroupId) return
-      dispatchManual({
-        type: 'add-region',
-        groupId: selectedGroupId,
-        geometry,
-        tool: meta?.tool,
-      })
-    },
-    [selectedGroupId],
-  )
-
-  const handleEraseRegion = useCallback(
-    (geometry) => {
-      if (!selectedGroupId) return
-      dispatchManual({
-        type: 'erase-regions',
-        groupId: selectedGroupId,
-        geometry,
-      })
-    },
-    [selectedGroupId],
-  )
+  const handleSelectMaskTool = useCallback((tool) => {
+    if (!['lasso', 'brush', 'eraser'].includes(tool)) return
+    setMaskTool(tool)
+  }, [])
 
   const handleGradeStart = useCallback(() => {
     if (!selectedGroupId) return
@@ -788,47 +844,15 @@ export default function App() {
     dispatchManual({ type: 'redo', groupId: selectedGroupId })
   }, [selectedGroupId])
 
-  const handleClearAnnotations = useCallback(() => {
+  const handleClearGrades = useCallback(() => {
     if (!selectedGroupId) return
-    dispatchManual({ type: 'clear-group', groupId: selectedGroupId })
+    dispatchManual({ type: 'clear-grades', groupId: selectedGroupId })
   }, [selectedGroupId])
 
-  const handleExportRegions = useCallback(() => {
-    if (!selectedGroup || !manualRegion) {
-      pushToast('当前切片组没有手动画的肿瘤区域', 'warning')
-      return
-    }
-    const baseName = ihcAnnotationDescriptor?.name
-      ? ihcAnnotationDescriptor.name.replace(/\.(geojson|json)$/i, '')
-      : (selectedGroup.label || 'annotations').replace(/[\\/:*?"<>|]/g, '_')
-    try {
-      const name = downloadGeoJSON(
-        buildManualAnnotationCollection(manualRegion, baseName),
-        `${baseName}_annotations.geojson`,
-        annotationOffset.x,
-        annotationOffset.y,
-        { applyRegisteredSuffix: false },
-      )
-      pushToast(
-        '手动区域已导出',
-        'success',
-        `${name} · 1 个手动区域，已应用标测偏移`,
-      )
-    } catch (error) {
-      pushToast(
-        '导出区域失败',
-        'error',
-        error instanceof Error ? error.message : String(error),
-      )
-    }
-  }, [
-    annotationOffset.x,
-    annotationOffset.y,
-    manualRegion,
-    ihcAnnotationDescriptor,
-    pushToast,
-    selectedGroup,
-  ])
+  const handleClearMask = useCallback(() => {
+    if (!selectedGroupId) return
+    dispatchManual({ type: 'clear-mask', groupId: selectedGroupId })
+  }, [selectedGroupId])
 
   const handleMaskEdit = useCallback(
     (op) => {
@@ -855,7 +879,7 @@ export default function App() {
 
   const handleExportMask = useCallback(async () => {
     if (!editedMask.surface || !selectedGroup?.mask) {
-      pushToast('当前切片组没有可导出的肿瘤 mask', 'warning')
+      pushToast('当前切片组没有可导出的 Mask', 'warning')
       return
     }
     try {
@@ -879,20 +903,20 @@ export default function App() {
 
   const annotationEditing = useMemo(
     () => ({
-      active: annotationMode,
-      tool: annotationTool,
+      active: annotationMode || maskMode,
+      tool: annotationMode ? annotationTool : maskMode ? maskTool : 'pointer',
       brushRadius,
       activeGrade,
       offset: annotationOffset,
-      regions: manualRegionList,
+      // The legacy freehand tumor region layer is retired: lasso strokes now
+      // edit the imported mask only, so no vector regions are rendered.
+      regions: [],
       grades: manualGrades,
       autoGrades,
       featureKeys: ihcFeatureKeys,
       showGrades,
-      maskEditing: maskEditAvailable,
+      maskEditing: maskMode && maskEditAvailable,
       onMaskEdit: handleMaskEdit,
-      onAddRegion: handleAddRegion,
-      onEraseRegion: handleEraseRegion,
       onGradeStart: handleGradeStart,
       onGrade: handleGradeCells,
     }),
@@ -901,15 +925,14 @@ export default function App() {
       annotationMode,
       annotationTool,
       brushRadius,
-      handleAddRegion,
-      handleEraseRegion,
       handleGradeCells,
       handleGradeStart,
       handleMaskEdit,
       maskEditAvailable,
+      maskMode,
+      maskTool,
       ihcFeatureKeys,
       manualGrades,
-      manualRegionList,
       annotationOffset,
       autoGrades,
       showGrades,
@@ -948,6 +971,36 @@ export default function App() {
       if (isImporting) return
       if (isEditableTarget(event.target)) return
 
+      if (maskMode) {
+        const modifier = event.ctrlKey || event.metaKey
+        if (modifier && event.key.toLowerCase() === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) handleRedoAnnotations()
+          else handleUndoAnnotations()
+          return
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setMaskMode(false)
+          return
+        }
+        if (!modifier && !event.altKey) {
+          const toolKey = { l: 'lasso', b: 'brush', e: 'eraser' }[
+            event.key.toLowerCase()
+          ]
+          if (toolKey) {
+            event.preventDefault()
+            handleSelectMaskTool(toolKey)
+            return
+          }
+        }
+        // Mask editing owns the arrow keys; never nudge the image here.
+        if (arrowVectors[event.key]) {
+          event.preventDefault()
+          return
+        }
+      }
+
       if (annotationMode) {
         const modifier = event.ctrlKey || event.metaKey
         if (modifier && event.key.toLowerCase() === 'z') {
@@ -956,14 +1009,27 @@ export default function App() {
           else handleUndoAnnotations()
           return
         }
-        if (
-          annotationTool === 'cell' &&
-          !modifier &&
-          !event.altKey &&
-          ['1', '2', '3', '4'].includes(event.key)
-        ) {
+        if (!modifier && !event.altKey && ['1', '2', '3', '4'].includes(event.key)) {
           event.preventDefault()
           handleSelectGrade(GRADE_ORDER[Number(event.key) - 1])
+          return
+        }
+        // In annotation mode ←/→ drive the DAB threshold; Shift jumps 0.01.
+        if (
+          !modifier &&
+          !event.altKey &&
+          (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+        ) {
+          event.preventDefault()
+          if (dabAvailable) {
+            const step = event.shiftKey ? 0.01 : DAB_THRESHOLD_STEP
+            const delta = event.key === 'ArrowRight' ? step : -step
+            setDabThreshold((current) => clampDabThreshold(current + delta))
+          }
+          return
+        }
+        if (arrowVectors[event.key]) {
+          event.preventDefault()
           return
         }
       }
@@ -975,6 +1041,8 @@ export default function App() {
         }
         return
       }
+      // Image nudging is only enabled while the registration panel is open.
+      if (!registrationOpen) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const direction = arrowVectors[event.key]
       if (!direction) return
@@ -990,15 +1058,18 @@ export default function App() {
   }, [
     anchorMode,
     annotationMode,
-    annotationTool,
     cancelAnchor,
     currentGeojsonData,
+    dabAvailable,
     effectiveAlignTarget,
     handleRedoAnnotations,
     handleSelectGrade,
+    handleSelectMaskTool,
     handleUndoAnnotations,
     isImporting,
+    maskMode,
     nudgeOffset,
+    registrationOpen,
     selectedGroup?.ihc,
   ])
 
@@ -1111,7 +1182,10 @@ export default function App() {
       setAnchorMode(false)
       setAnchorPair(null)
       setAnnotationMode(false)
+      setMaskMode(false)
       setAnnotationTool('pointer')
+      setMaskTool('lasso')
+      setDabThreshold(DAB_THRESHOLD_DEFAULT)
       setShowGrades(false)
       setStatsOpen(false)
       dispatchManual({ type: 'reset' })
@@ -1306,8 +1380,8 @@ export default function App() {
       const graded = applyGradesToFeatureCollection(currentGeojsonData, {
         keys: ihcFeatureKeys,
         grades: manualGrades,
-        regions: manualRegionList,
         autoGrades,
+        dabThreshold,
       })
       const name = downloadGeoJSON(
         graded,
@@ -1321,7 +1395,7 @@ export default function App() {
       pushToast(
         '配准结果已导出',
         'success',
-        `${name} · 标测偏移 X ${formatSigned(annotationOffset.x)} / Y ${formatSigned(annotationOffset.y)} px${gradeSummary}`,
+        `${name} · 标测偏移 X ${formatSigned(annotationOffset.x)} / Y ${formatSigned(annotationOffset.y)} px · DAB 阈值 ${dabThreshold.toFixed(3)}${gradeSummary}`,
       )
     } catch (error) {
       pushToast(
@@ -1333,12 +1407,12 @@ export default function App() {
   }, [
     annotationOffset.x,
     annotationOffset.y,
+    autoGrades,
     currentGeojsonData,
+    dabThreshold,
     gradedCount,
     ihcFeatureKeys,
     manualGrades,
-    manualRegionList,
-    autoGrades,
     pushToast,
     resolvedIhcAnnotationFile,
   ])
@@ -1360,11 +1434,15 @@ export default function App() {
     setAnchorMode(false)
     setAnchorPair(null)
     setAnnotationMode(false)
+    setMaskMode(false)
     setAnnotationTool('pointer')
+    setMaskTool('lasso')
+    setDabThreshold(DAB_THRESHOLD_DEFAULT)
     setShowGrades(false)
     setStatsOpen(false)
     dispatchManual({ type: 'reset' })
     setLayerVisibility(createDefaultLayerVisibility())
+    setMaskVisible(false)
     setSidebarOpen(false)
     setFitNonce((value) => value + 1)
 
@@ -1463,26 +1541,21 @@ export default function App() {
                 onToggleAnchorMode={handleToggleAnchorMode}
                 onFinishAnchor={finishAnchor}
                 onCancelAnchor={cancelAnchor}
-                anchorsDisabled={viewLayout !== 'split' || annotationMode}
+                anchorsDisabled={viewLayout !== 'split' || annotationMode || maskMode}
                 annotationMode={annotationMode}
                 onToggleAnnotationMode={handleToggleAnnotationMode}
-                manualAnnotationCount={(manualRegion ? 1 : 0) + gradedCount}
+                manualAnnotationCount={gradedCount}
                 registrationOpen={registrationOpen}
                 onToggleRegistration={handleToggleRegistration}
                 maskAvailable={Boolean(selectedGroup?.mask)}
-                maskVisible={maskVisible}
-                maskOpacity={maskOpacity}
-                onToggleMask={handleToggleMask}
-                onMaskOpacityChange={handleChangeMaskOpacity}
+                maskMode={maskMode}
+                onToggleMaskMode={handleToggleMaskMode}
               />
 
-              {annotationMode &&
-                (viewLayout !== 'he-focus' || maskEditAvailable) && (
+              {annotationMode && (
                 <AnnotationBar
                   tool={annotationTool}
                   onSelectTool={handleSelectAnnotationTool}
-                  brushRadius={brushRadius}
-                  onBrushRadiusChange={setBrushRadius}
                   activeGrade={activeGrade}
                   onSelectGrade={handleSelectGrade}
                   showGrades={showGrades}
@@ -1490,20 +1563,38 @@ export default function App() {
                   canGrade={canGrade}
                   annotationFillOpacity={annotationFillOpacity}
                   onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
-                  regionCount={manualRegion ? 1 : 0}
+                  dabThreshold={dabThreshold}
+                  onDabThresholdChange={handleDabThresholdChange}
+                  dabAvailable={dabAvailable}
                   gradedCount={gradedCount}
                   canUndo={canUndo}
                   canRedo={canRedo}
                   onUndo={handleUndoAnnotations}
                   onRedo={handleRedoAnnotations}
-                  onClear={handleClearAnnotations}
-                  onExportRegions={handleExportRegions}
-                  canExportRegions={Boolean(manualRegion) && !maskEditAvailable}
-                  maskEditing={maskEditAvailable}
+                  onClearGrades={handleClearGrades}
+                  onClose={handleToggleAnnotationMode}
+                />
+              )}
+
+              {maskMode && selectedGroup?.mask && (
+                <MaskBar
+                  tool={maskTool}
+                  onSelectTool={handleSelectMaskTool}
+                  brushRadius={brushRadius}
+                  onBrushRadiusChange={setBrushRadius}
+                  maskVisible={maskVisible}
+                  onToggleMask={handleToggleMask}
+                  maskOpacity={maskOpacity}
+                  onMaskOpacityChange={handleChangeMaskOpacity}
                   maskOpCount={maskOps.length}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={handleUndoAnnotations}
+                  onRedo={handleRedoAnnotations}
+                  onClearMask={handleClearMask}
                   canExportMask={canExportMask}
                   onExportMask={handleExportMask}
-                  onClose={handleToggleAnnotationMode}
+                  onClose={handleToggleMaskMode}
                 />
               )}
 

@@ -69,7 +69,7 @@ const SLOTS = [
   },
   {
     key: 'maskImages',
-    title: '肿瘤 mask',
+    title: 'Mask',
     description: '二值 PNG，叠加到切片上',
     icon: Scan,
     tone: 'violet',

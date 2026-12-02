@@ -39,10 +39,8 @@ export default function CaseStrip({
   registrationOpen = false,
   onToggleRegistration,
   maskAvailable = false,
-  maskVisible = false,
-  maskOpacity = 0.45,
-  onToggleMask,
-  onMaskOpacityChange,
+  maskMode = false,
+  onToggleMaskMode,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
@@ -199,73 +197,48 @@ export default function CaseStrip({
         <div className="flex h-[26px] items-center gap-1.5">
           <button
             type="button"
-            role="switch"
-            aria-checked={maskVisible}
-            aria-label="显示或隐藏肿瘤 mask"
-            onClick={onToggleMask}
-            disabled={!maskAvailable}
+            onClick={onToggleAnnotationMode}
+            disabled={!selectedGroup?.ihc}
             title={
-              maskAvailable
-                ? maskVisible
-                  ? '隐藏肿瘤组织 mask'
-                  : '在切片上叠加肿瘤组织 mask'
-                : '当前切片组没有肿瘤 mask 图片'
+              selectedGroup?.ihc
+                ? '标注：浏览 / 细胞核 IHC 分级 / DAB 阈值'
+                : '标注需要该切片组包含 IHC 图像'
             }
             className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-              maskVisible
-                ? 'border-[#a45d80]/80 bg-[#432336]/85 text-[#f2b3cf]'
+              annotationMode
+                ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
+                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+            }`}
+          >
+            <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
+            标注
+            {manualAnnotationCount > 0 && (
+              <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
+                {manualAnnotationCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMaskMode}
+            disabled={!maskAvailable}
+            aria-pressed={maskMode}
+            title={
+              maskAvailable
+                ? 'Mask：显示 / 隐藏、透明度与套索 / 画笔 / 橡皮编辑'
+                : '当前切片组没有 Mask 图片'
+            }
+            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              maskMode
+                ? 'border-[#4c6280]/80 bg-[#283443]/90 text-[#c8d8ee]'
                 : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
             }`}
           >
             <Scan className="h-3 w-3" strokeWidth={1.8} />
-            肿瘤 mask
+            Mask
           </button>
-          {maskVisible && maskAvailable && (
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={maskOpacity}
-              aria-label="肿瘤 mask 透明度"
-              title={`mask 透明度 ${Math.round(maskOpacity * 100)}%`}
-              className="opacity-slider w-[62px]"
-              style={{
-                '--thumb-color': '#f472b6',
-                background: `linear-gradient(to right, #f472b6 0%, #f472b6 ${
-                  maskOpacity * 100
-                }%, rgba(255,255,255,0.12) ${
-                  maskOpacity * 100
-                }%, rgba(255,255,255,0.12) 100%)`,
-              }}
-              onChange={(event) => onMaskOpacityChange?.(event.target.value)}
-            />
-          )}
         </div>
-
-        <button
-          type="button"
-          onClick={onToggleAnnotationMode}
-          disabled={!selectedGroup?.ihc}
-          title={
-            selectedGroup?.ihc
-              ? '标注：自由套索 / 画笔 / 橡皮擦 / 细胞核 IHC 分级'
-              : '标注需要该切片组包含 IHC 图像'
-          }
-          className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-            annotationMode
-              ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
-              : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
-          }`}
-        >
-          <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
-          标注
-          {manualAnnotationCount > 0 && (
-            <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
-              {manualAnnotationCount}
-            </span>
-          )}
-        </button>
       </div>
     </div>
   )

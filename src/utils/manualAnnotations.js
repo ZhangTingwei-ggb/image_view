@@ -235,6 +235,38 @@ export function manualAnnotationsReducer(state, action) {
       }
     }
 
+    case 'clear-grades': {
+      const { groupId } = action
+      if (!groupId) return state
+      const current = ensureGroup(state, groupId)
+      if (!Object.keys(current.grades).length) return state
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, grades: {} },
+        },
+        history,
+      }
+    }
+
+    case 'clear-mask': {
+      const { groupId } = action
+      if (!groupId) return state
+      const current = ensureGroup(state, groupId)
+      if (!(current.maskOps || []).length) return state
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, maskOps: [] },
+        },
+        history,
+      }
+    }
+
     default:
       return state
   }

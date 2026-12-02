@@ -48,10 +48,10 @@ export default function StatsPanel({
 
   return (
     <aside
-      className="hidden w-[248px] shrink-0 flex-col border-l border-[#354257] bg-[#232426] xl:flex"
+      className="hidden w-[208px] shrink-0 flex-col border-l border-[#354257] bg-[#232426] xl:flex"
       aria-label="细胞统计"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#2f343d] px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#2f343d] px-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <BarChart3 className="h-4 w-4 shrink-0 text-[#8eb5ff]" strokeWidth={1.8} />
           <div className="min-w-0">
@@ -76,8 +76,8 @@ export default function StatsPanel({
       </div>
 
       {stats ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
-          <div className="rounded-lg border border-[#333a45] bg-[#26292f] px-3 py-2.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 py-3">
+          <div className="rounded-lg border border-[#333a45] bg-[#26292f] px-2.5 py-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-[10px] text-[#8b96a5]">总细胞数</span>
               {manual > 0 && (
@@ -102,7 +102,7 @@ export default function StatsPanel({
               return (
                 <div
                   key={key}
-                  className="rounded-lg border border-[#2f3540] bg-[#24272d] px-3 py-2"
+                  className="rounded-lg border border-[#2f3540] bg-[#24272d] px-2.5 py-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-[#b7c0cc]">
@@ -132,7 +132,7 @@ export default function StatsPanel({
             })}
           </div>
 
-          <div className="mt-auto rounded-lg border border-[#3a3230] bg-[#2a2320] px-3 py-2">
+          <div className="mt-auto rounded-lg border border-[#3a3230] bg-[#2a2320] px-2.5 py-2">
             <div className="flex items-center gap-1.5 text-[9px] uppercase tracking-[0.08em] text-[#a08878]">
               <Activity className="h-3 w-3" strokeWidth={1.8} />
               阳性率（≥1+）

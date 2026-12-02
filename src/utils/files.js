@@ -42,6 +42,11 @@ function pathSegments(filePath = '') {
     .filter(Boolean)
 }
 
+/** raw_geojson/ holds pristine backups for re-judging, not viewer input. */
+function isBackupPath(filePath = '') {
+  return pathSegments(filePath).some((segment) => /^raw[-_]?geojson$/i.test(segment))
+}
+
 /** Role from the nearest explicit he/, ihc/ or mask/ directory, then filename. */
 export function inferImageRole(file) {
   const dirs = pathSegments(file.webkitRelativePath || file.name).slice(0, -1)
@@ -120,7 +125,12 @@ function normalizeEntry(entry) {
 export async function prepareFiles(fileList, { onProgress } = {}) {
   const entries = Array.from(fileList || [])
     .map(normalizeEntry)
-    .filter((entry) => entry?.file && isSupportedFile(entry.file))
+    .filter(
+      (entry) =>
+        entry?.file &&
+        isSupportedFile(entry.file) &&
+        !isBackupPath(entry.path || entry.file.webkitRelativePath || entry.file.name),
+    )
     .sort((a, b) =>
       (a.path || a.file.webkitRelativePath || a.file.name).localeCompare(
         b.path || b.file.webkitRelativePath || b.file.name,
@@ -379,7 +389,7 @@ export async function decodeMaskFile(file) {
   const source = await loadImageSource(file)
   const width = source.width || source.naturalWidth
   const height = source.height || source.naturalHeight
-  if (!width || !height) throw new Error('肿瘤 mask 图像尺寸无效')
+  if (!width || !height) throw new Error('Mask 图像尺寸无效')
 
   const canvas = document.createElement('canvas')
   canvas.width = width
