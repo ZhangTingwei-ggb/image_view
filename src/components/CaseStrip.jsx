@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+
 import {
   AlertTriangle,
   Check,
@@ -41,16 +43,31 @@ export default function CaseStrip({
   maskAvailable = false,
   maskMode = false,
   onToggleMaskMode,
+  toolbar = null,
 }) {
   const hasGeojson = Boolean(annotation?.geojson)
   const geojsonError = Boolean(annotationError || annotation?.error)
   const complete = Boolean(selectedGroup?.he && selectedGroup?.ihc)
   const activeOffset = alignTarget === 'annotation' ? annotationOffset : imageOffset
   const canNudge = hasIhcImage || hasIhcAnnotation
+  const [displayToolbar, setDisplayToolbar] = useState(toolbar)
+
+  // Keep the outgoing panel mounted for one transition so it can shrink away
+  // instead of disappearing instantly.
+  useEffect(() => {
+    if (toolbar) {
+      setDisplayToolbar(toolbar)
+      return undefined
+    }
+    const timer = window.setTimeout(() => setDisplayToolbar(null), 170)
+    return () => window.clearTimeout(timer)
+  }, [toolbar])
+
+  const expanded = registrationOpen || Boolean(toolbar)
 
   return (
-    <div className="flex h-[44px] shrink-0 items-center justify-end gap-3 border-b border-[#354257] bg-[#202124] px-4">
-      <div className="flex shrink-0 items-center gap-2">
+    <div className="flex h-[44px] shrink-0 items-center gap-2 border-b border-[#354257] bg-[#202124] px-4">
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onToggleRegistration}
@@ -72,7 +89,59 @@ export default function CaseStrip({
           <Crosshair className="h-3 w-3" strokeWidth={1.8} />
           配准
         </button>
+        <div className="flex h-[26px] shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleAnnotationMode}
+            disabled={!selectedGroup?.ihc}
+            title={
+              selectedGroup?.ihc
+                ? '标注：浏览 / 细胞核 IHC 分级 / DAB 阈值'
+                : '标注需要该切片组包含 IHC 图像'
+            }
+            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              annotationMode
+                ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
+                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+            }`}
+          >
+            <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
+            标注
+            {manualAnnotationCount > 0 && (
+              <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
+                {manualAnnotationCount}
+              </span>
+            )}
+          </button>
 
+          <button
+            type="button"
+            onClick={onToggleMaskMode}
+            disabled={!maskAvailable}
+            aria-pressed={maskMode}
+            title={
+              maskAvailable
+                ? 'Mask：显示 / 隐藏、透明度与套索 / 画笔 / 橡皮编辑'
+                : '当前切片组没有 Mask 图片'
+            }
+            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+              maskMode
+                ? 'border-[#4c6280]/80 bg-[#283443]/90 text-[#c8d8ee]'
+                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
+            }`}
+          >
+            <Scan className="h-3 w-3" strokeWidth={1.8} />
+            Mask
+          </button>
+        </div>
+      </div>
+      <div
+        className={`case-expansion flex min-w-0 flex-1 items-center gap-2 overflow-x-auto transition-[max-width,opacity] duration-[160ms] ease-out motion-reduce:transition-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          expanded
+            ? 'max-w-[1600px] opacity-100'
+            : 'pointer-events-none max-w-0 opacity-0'
+        }`}
+      >
         {registrationOpen && canNudge && (
           <>
             <div className="flex h-[26px] overflow-hidden rounded-md border border-[#394552] bg-[#252a30]">
@@ -194,51 +263,7 @@ export default function CaseStrip({
           </>
         )}
 
-        <div className="flex h-[26px] items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleAnnotationMode}
-            disabled={!selectedGroup?.ihc}
-            title={
-              selectedGroup?.ihc
-                ? '标注：浏览 / 细胞核 IHC 分级 / DAB 阈值'
-                : '标注需要该切片组包含 IHC 图像'
-            }
-            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-              annotationMode
-                ? 'border-[#6d5bd0]/80 bg-[#2f2749]/90 text-[#c9bdf5]'
-                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
-            }`}
-          >
-            <PencilRuler className="h-3 w-3" strokeWidth={1.8} />
-            标注
-            {manualAnnotationCount > 0 && (
-              <span className="rounded bg-white/[0.08] px-1 py-[1px] text-[8px] text-[#c9d3e2]">
-                {manualAnnotationCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleMaskMode}
-            disabled={!maskAvailable}
-            aria-pressed={maskMode}
-            title={
-              maskAvailable
-                ? 'Mask：显示 / 隐藏、透明度与套索 / 画笔 / 橡皮编辑'
-                : '当前切片组没有 Mask 图片'
-            }
-            className={`flex h-[26px] items-center gap-1.5 rounded-md border px-2 font-mono text-[8.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-              maskMode
-                ? 'border-[#4c6280]/80 bg-[#283443]/90 text-[#c8d8ee]'
-                : 'border-[#394552] bg-[#252a30] text-[#8ca0ba] hover:border-[#4c6280] hover:text-[#c8d8ee]'
-            }`}
-          >
-            <Scan className="h-3 w-3" strokeWidth={1.8} />
-            Mask
-          </button>
-        </div>
+        {displayToolbar}
       </div>
     </div>
   )

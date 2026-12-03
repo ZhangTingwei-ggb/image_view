@@ -151,7 +151,7 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false)
   const [toasts, setToasts] = useState([])
   const [viewLayout, setViewLayout] = useState('split')
-  const [topBarState, setTopBarState] = useState('full')
+  const [topBarState, setTopBarState] = useState('compact')
   const [sidebarState, setSidebarState] = useState('compact')
   const [registrationOpen, setRegistrationOpen] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
@@ -172,10 +172,10 @@ export default function App() {
   const [maskMode, setMaskMode] = useState(false)
   const [dabThreshold, setDabThreshold] = useState(DAB_THRESHOLD_DEFAULT)
   const [annotationTool, setAnnotationTool] = useState('pointer')
-  const [maskTool, setMaskTool] = useState('lasso')
+  const [maskTool, setMaskTool] = useState('pointer')
   const [brushRadius, setBrushRadius] = useState(24)
   const [activeGrade, setActiveGrade] = useState('negative')
-  const [showGrades, setShowGrades] = useState(false)
+  const [showGrades, setShowGrades] = useState(true)
   const [helpOpen, setHelpOpen] = useState(false)
   const [manualState, dispatchManual] = useReducer(manualAnnotationsReducer, {
     byGroup: {},
@@ -723,6 +723,11 @@ export default function App() {
       if (current) {
         setAnchorMode(false)
         setAnchorPair(null)
+      } else {
+        // Only one panel can be expanded at a time.
+        setAnnotationMode(false)
+        setMaskMode(false)
+        setStatsOpen(false)
       }
       return !current
     })
@@ -763,7 +768,8 @@ export default function App() {
     const next = !annotationMode
     setAnnotationMode(next)
     if (next) {
-      // Annotation and mask editing are mutually exclusive toolbar modes.
+      // Only one panel can be expanded at a time.
+      setRegistrationOpen(false)
       setMaskMode(false)
       setAnnotationTool('pointer')
       setAnchorMode(false)
@@ -782,18 +788,20 @@ export default function App() {
     const next = !maskMode
     setMaskMode(next)
     if (!next) return
+    // Only one panel can be expanded at a time.
+    setRegistrationOpen(false)
     setAnnotationMode(false)
     setStatsOpen(false)
     setAnchorMode(false)
     setAnchorPair(null)
     setMaskVisible(true)
-    if (!['lasso', 'brush', 'eraser'].includes(maskTool)) setMaskTool('lasso')
+    setMaskTool('pointer')
     // The overlay pane is a blended single map; mask strokes need a real side.
     if (viewLayout === 'overlay') {
       setViewLayout('split')
       setFitNonce((value) => value + 1)
     }
-  }, [maskMode, maskTool, viewLayout])
+  }, [maskMode, viewLayout])
 
   const handleDabThresholdChange = useCallback((value) => {
     setDabThreshold(clampDabThreshold(value))
@@ -1186,7 +1194,7 @@ export default function App() {
       setAnnotationTool('pointer')
       setMaskTool('lasso')
       setDabThreshold(DAB_THRESHOLD_DEFAULT)
-      setShowGrades(false)
+      setShowGrades(true)
       setStatsOpen(false)
       dispatchManual({ type: 'reset' })
       setLayerVisibility(createDefaultLayerVisibility())
@@ -1438,7 +1446,7 @@ export default function App() {
     setAnnotationTool('pointer')
     setMaskTool('lasso')
     setDabThreshold(DAB_THRESHOLD_DEFAULT)
-    setShowGrades(false)
+    setShowGrades(true)
     setStatsOpen(false)
     dispatchManual({ type: 'reset' })
     setLayerVisibility(createDefaultLayerVisibility())
@@ -1550,53 +1558,52 @@ export default function App() {
                 maskAvailable={Boolean(selectedGroup?.mask)}
                 maskMode={maskMode}
                 onToggleMaskMode={handleToggleMaskMode}
+                toolbar={
+                  annotationMode ? (
+                    <AnnotationBar
+                      embedded
+                      tool={annotationTool}
+                      onSelectTool={handleSelectAnnotationTool}
+                      activeGrade={activeGrade}
+                      onSelectGrade={handleSelectGrade}
+                      canGrade={canGrade}
+                      annotationFillOpacity={annotationFillOpacity}
+                      onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
+                      dabThreshold={dabThreshold}
+                      onDabThresholdChange={handleDabThresholdChange}
+                      dabAvailable={dabAvailable}
+                      gradedCount={gradedCount}
+                      canUndo={canUndo}
+                      canRedo={canRedo}
+                      onUndo={handleUndoAnnotations}
+                      onRedo={handleRedoAnnotations}
+                      onClearGrades={handleClearGrades}
+                      onClose={handleToggleAnnotationMode}
+                    />
+                  ) : maskMode && selectedGroup?.mask ? (
+                    <MaskBar
+                      embedded
+                      tool={maskTool}
+                      onSelectTool={handleSelectMaskTool}
+                      brushRadius={brushRadius}
+                      onBrushRadiusChange={setBrushRadius}
+                      maskVisible={maskVisible}
+                      onToggleMask={handleToggleMask}
+                      maskOpacity={maskOpacity}
+                      onMaskOpacityChange={handleChangeMaskOpacity}
+                      maskOpCount={maskOps.length}
+                      canUndo={canUndo}
+                      canRedo={canRedo}
+                      onUndo={handleUndoAnnotations}
+                      onRedo={handleRedoAnnotations}
+                      onClearMask={handleClearMask}
+                      canExportMask={canExportMask}
+                      onExportMask={handleExportMask}
+                      onClose={handleToggleMaskMode}
+                    />
+                  ) : null
+                }
               />
-
-              {annotationMode && (
-                <AnnotationBar
-                  tool={annotationTool}
-                  onSelectTool={handleSelectAnnotationTool}
-                  activeGrade={activeGrade}
-                  onSelectGrade={handleSelectGrade}
-                  showGrades={showGrades}
-                  onToggleShowGrades={() => setShowGrades((value) => !value)}
-                  canGrade={canGrade}
-                  annotationFillOpacity={annotationFillOpacity}
-                  onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
-                  dabThreshold={dabThreshold}
-                  onDabThresholdChange={handleDabThresholdChange}
-                  dabAvailable={dabAvailable}
-                  gradedCount={gradedCount}
-                  canUndo={canUndo}
-                  canRedo={canRedo}
-                  onUndo={handleUndoAnnotations}
-                  onRedo={handleRedoAnnotations}
-                  onClearGrades={handleClearGrades}
-                  onClose={handleToggleAnnotationMode}
-                />
-              )}
-
-              {maskMode && selectedGroup?.mask && (
-                <MaskBar
-                  tool={maskTool}
-                  onSelectTool={handleSelectMaskTool}
-                  brushRadius={brushRadius}
-                  onBrushRadiusChange={setBrushRadius}
-                  maskVisible={maskVisible}
-                  onToggleMask={handleToggleMask}
-                  maskOpacity={maskOpacity}
-                  onMaskOpacityChange={handleChangeMaskOpacity}
-                  maskOpCount={maskOps.length}
-                  canUndo={canUndo}
-                  canRedo={canRedo}
-                  onUndo={handleUndoAnnotations}
-                  onRedo={handleRedoAnnotations}
-                  onClearMask={handleClearMask}
-                  canExportMask={canExportMask}
-                  onExportMask={handleExportMask}
-                  onClose={handleToggleMaskMode}
-                />
-              )}
 
               {viewLayout === 'overlay' ? (
                 <div className="grid min-h-0 flex-1 gap-3 p-3">

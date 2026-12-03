@@ -42,8 +42,6 @@ export default function AnnotationBar({
   onSelectTool,
   activeGrade,
   onSelectGrade,
-  showGrades,
-  onToggleShowGrades,
   canGrade,
   annotationFillOpacity,
   onAnnotationFillOpacityChange,
@@ -57,12 +55,19 @@ export default function AnnotationBar({
   onRedo,
   onClearGrades,
   onClose,
+  embedded = false,
 }) {
   const fillPercent = Math.round(annotationFillOpacity * 100)
   const dabPercent = Math.round((dabThreshold / DAB_THRESHOLD_MAX) * 100)
 
   return (
-    <div className="flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[#354257] bg-[#232529] px-2 py-1.5">
+    <div
+      className={`annotation-toolbar ${
+        embedded
+          ? 'flex flex-nowrap items-center gap-1'
+          : 'flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[#354257] bg-[#232529] px-2 py-1.5'
+      }`}
+    >
       <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] p-0.5">
         {TOOLS.map((item) => {
           const Icon = item.icon
@@ -83,7 +88,7 @@ export default function AnnotationBar({
               }`}
             >
               <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span className="hidden md:inline">{item.label}</span>
+              <span>{item.label}</span>
             </button>
           )
         })}
@@ -139,14 +144,14 @@ export default function AnnotationBar({
           disabled={!dabAvailable}
           onChange={(event) => onDabThresholdChange(event.target.value)}
           aria-label="DAB 阳性阈值"
-          className="opacity-slider w-[64px]"
+          className="opacity-slider w-[44px]"
           style={{
             width: '64px',
             ...sliderThumb('#f472b6'),
             background: sliderBackground(dabPercent, 0, 100, '#ef4444'),
           }}
         />
-        <span className="w-[32px] shrink-0 text-right font-mono text-[9px] text-[#efc3d3]">
+        <span className="w-[24px] shrink-0 text-right font-mono text-[9px] text-[#efc3d3]">
           {dabThreshold.toFixed(3)}
         </span>
       </label>
@@ -155,7 +160,7 @@ export default function AnnotationBar({
         className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5"
         title="手动等级：1–4 选择，Alt 点击/拖过清除；选等级会自动切到细胞核工具"
       >
-        <span className="hidden whitespace-nowrap text-[9.5px] text-[#9aa6b4] lg:inline">
+        <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">
           手动等级
         </span>
         <div className="flex items-center">
@@ -182,37 +187,13 @@ export default function AnnotationBar({
                   className="h-2.5 w-2.5 rounded-sm"
                   style={{ backgroundColor: grade.color }}
                 />
-                <span className="hidden lg:inline">{grade.label}</span>
-                <span className="lg:hidden">{grade.short}</span>
+                <span>{grade.label}</span>
+                
               </button>
             )
           })}
         </div>
       </div>
-
-      <button
-        type="button"
-        onClick={onToggleShowGrades}
-        aria-pressed={showGrades}
-        title="按 IHC 阳性等级给细胞核着色"
-        className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 font-mono text-[9px] transition-colors ${
-          showGrades
-            ? 'border-[#6d5bd0]/70 bg-[#2d2748]/80 text-[#c9bdf5]'
-            : 'border-[#3d4652] bg-[#2b2e33] text-[#8f98a4] hover:text-[#c7d2e2]'
-        }`}
-      >
-        <span className="flex items-center gap-0.5">
-          {GRADE_ORDER.map((key) => (
-            <span
-              key={key}
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: IHC_GRADES[key].color }}
-            />
-          ))}
-        </span>
-        <span className="hidden lg:inline">核等级着色</span>
-        <span className="lg:hidden">着色</span>
-      </button>
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <button
@@ -244,7 +225,7 @@ export default function AnnotationBar({
           className="flex h-7 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5 text-[9.5px] text-[#9aa5b3] transition-colors hover:border-[#8a4a4a] hover:text-[#f0b0b0] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden lg:inline">清空分级</span>
+          <span>清空分级</span>
         </button>
 
         <button

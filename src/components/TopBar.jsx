@@ -80,7 +80,7 @@ export default function TopBar({
   const annotationCount = [selectedGroup?.heGeojson, selectedGroup?.ihcGeojson].filter(Boolean).length
 
   return (
-    <header className={`relative z-30 flex shrink-0 items-stretch border-b border-[#354257] bg-[#252629] ${
+    <header className={`relative z-30 flex shrink-0 items-stretch border-b border-[#354257] bg-[#252629] transition-[height] duration-[160ms] ease-out motion-reduce:transition-none ${
       compact ? 'h-11' : 'h-16'
     }`}>
       <div className={`flex shrink-0 items-center gap-2.5 border-r border-[#354257] px-3 sm:gap-3 min-[960px]:w-[300px] min-[960px]:px-4 ${compact ? 'py-1' : ''}`}>

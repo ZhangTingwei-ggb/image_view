@@ -227,7 +227,7 @@ function Sidebar({
   const isCompact = sidebarState === 'compact'
   if (isCompact) {
     return (
-      <aside className="flex w-[160px] shrink-0 flex-col border-r border-[#354257] bg-[#252629]">
+      <aside className="flex w-[160px] shrink-0 flex-col border-r border-[#354257] bg-[#252629] transition-[width] duration-[160ms] ease-out motion-reduce:transition-none">
         <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#354257] px-2">
           <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-[#aebed6]">
             <Database className="h-3 w-3 shrink-0 text-[#7ea1d8]" />
@@ -365,7 +365,7 @@ function Sidebar({
   const groupCount = dataset.groups.length
 
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col border-r border-[#354257] bg-[#252629]">
+    <aside className="flex w-[300px] shrink-0 flex-col border-r border-[#354257] bg-[#252629] transition-[width] duration-[160ms] ease-out motion-reduce:transition-none">
       <div className="border-b border-[#354257] px-4 pb-3 pt-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[#7d8591]">

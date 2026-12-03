@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   Lasso,
+  MousePointer2,
   Paintbrush,
   Redo2,
   Trash2,
@@ -12,6 +13,12 @@ import {
 } from 'lucide-react'
 
 const TOOLS = [
+  {
+    key: 'pointer',
+    label: '浏览',
+    title: '浏览 / 平移（不编辑 Mask）',
+    icon: MousePointer2,
+  },
   {
     key: 'lasso',
     label: '套索',
@@ -55,9 +62,16 @@ export default function MaskBar({
   canExportMask,
   onExportMask,
   onClose,
+  embedded = false,
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-[#354257] bg-[#232529] px-2 py-1.5">
+    <div
+      className={`mask-toolbar ${
+        embedded
+          ? 'flex flex-nowrap items-center gap-1.5'
+          : 'flex flex-wrap items-center gap-1.5 border-b border-[#354257] bg-[#232529] px-2 py-1.5'
+      }`}
+    >
       <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] p-0.5">
         {TOOLS.map((item) => {
           const Icon = item.icon
@@ -76,7 +90,7 @@ export default function MaskBar({
               }`}
             >
               <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span className="hidden md:inline">{item.label}</span>
+              <span>{item.label}</span>
             </button>
           )
         })}
@@ -100,7 +114,7 @@ export default function MaskBar({
         ) : (
           <EyeOff className="h-3.5 w-3.5" strokeWidth={1.7} />
         )}
-        <span className="hidden sm:inline">显示 Mask</span>
+        <span className="mask-aux">显示 Mask</span>
       </button>
 
       {maskVisible && (
@@ -108,8 +122,8 @@ export default function MaskBar({
           className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-2"
           title="Mask 叠加透明度"
         >
-          <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">
-            透明度
+          <span className="mask-aux whitespace-nowrap text-[9.5px] text-[#9aa6b4]">
+            Mask 透明度
           </span>
           <input
             type="range"
@@ -119,13 +133,13 @@ export default function MaskBar({
             value={maskOpacity}
             onChange={(event) => onMaskOpacityChange?.(event.target.value)}
             aria-label="Mask 透明度"
-            className="opacity-slider w-[62px]"
+            className="opacity-slider w-[28px]"
             style={{
               '--thumb-color': '#8eb5ff',
               background: sliderBackground(maskOpacity, 0, 1, '#8eb5ff'),
             }}
           />
-          <span className="w-[30px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
+          <span className="w-[24px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
             {Math.round(maskOpacity * 100)}%
           </span>
         </label>
@@ -135,7 +149,7 @@ export default function MaskBar({
         className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#3d4652] bg-[#2b2e33] px-2"
         title={`画笔大小：${brushRadius} 图像像素（按住 Alt 临时切换为橡皮）`}
       >
-        <span className="whitespace-nowrap text-[9.5px] text-[#9aa6b4]">笔刷</span>
+        <span className="mask-aux whitespace-nowrap text-[9.5px] text-[#9aa6b4]">笔刷大小</span>
         <input
           type="range"
           min="4"
@@ -144,18 +158,18 @@ export default function MaskBar({
           value={brushRadius}
           onChange={(event) => onBrushRadiusChange(Number(event.target.value))}
           aria-label="画笔大小（图像像素）"
-          className="opacity-slider w-[72px]"
+          className="opacity-slider w-[32px]"
           style={{
             '--thumb-color': '#a78bfa',
             background: sliderBackground(brushRadius, 4, 120, '#a78bfa'),
           }}
         />
-        <span className="w-[34px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
+        <span className="w-[28px] shrink-0 text-right font-mono text-[9px] text-[#a9b5c5]">
           {brushRadius}px
         </span>
       </label>
 
-      <span className="font-mono text-[9px] text-[#69758a]">
+      <span className="mask-aux font-mono text-[9px] text-[#69758a]">
         涂改 {maskOpCount}
       </span>
 
@@ -188,7 +202,7 @@ export default function MaskBar({
           className="flex h-7 items-center gap-1 rounded-md border border-[#3d4652] bg-[#2b2e33] px-1.5 text-[9.5px] text-[#9aa5b3] transition-colors hover:border-[#8a4a4a] hover:text-[#f0b0b0] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden sm:inline">清空涂改</span>
+          <span className="mask-aux">清空涂改</span>
         </button>
         <button
           type="button"
@@ -198,7 +212,7 @@ export default function MaskBar({
           className="flex h-7 items-center gap-1 rounded-md border border-[#4c6280]/70 bg-[#26313d] px-1.5 text-[9.5px] text-[#c8d8ee] transition-colors hover:border-[#6d8bb0] hover:text-[#e2ecf9] disabled:cursor-not-allowed disabled:opacity-35"
         >
           <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="hidden sm:inline">导出 Mask</span>
+          <span className="mask-aux">导出 Mask</span>
         </button>
         <button
           type="button"

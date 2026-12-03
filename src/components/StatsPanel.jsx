@@ -21,7 +21,7 @@ export default function StatsPanel({
 }) {
   if (collapsed) {
     return (
-      <div className="hidden w-11 shrink-0 flex-col items-center gap-2 border-l border-[#354257] bg-[#232426] py-2 xl:flex">
+      <div className="hidden w-11 shrink-0 flex-col items-center gap-2 border-l border-[#354257] bg-[#232426] py-2 transition-[width] duration-[160ms] ease-out motion-reduce:transition-none xl:flex">
         <button
           type="button"
           onClick={onToggleCollapsed}
@@ -48,7 +48,7 @@ export default function StatsPanel({
 
   return (
     <aside
-      className="hidden w-[208px] shrink-0 flex-col border-l border-[#354257] bg-[#232426] xl:flex"
+      className="hidden w-[200px] shrink-0 flex-col border-l border-[#354257] bg-[#232426] transition-[width] duration-[160ms] ease-out motion-reduce:transition-none xl:flex"
       aria-label="细胞统计"
     >
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#2f343d] px-2.5">
