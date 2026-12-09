@@ -225,6 +225,50 @@ function Sidebar({
   onCycleSidebar = () => {},
 }) {
   const isCompact = sidebarState === 'compact'
+  const [query, setQuery] = useState('')
+  const [rootOpen, setRootOpen] = useState(true)
+  const [unmatchedOpen, setUnmatchedOpen] = useState(true)
+  const [expandedGroups, setExpandedGroups] = useState(
+    () => new Set(selectedGroupId ? [selectedGroupId] : []),
+  )
+  const previousDatasetName = useRef(dataset.name)
+
+  useEffect(() => {
+    setExpandedGroups((current) => {
+      const next = new Set(current)
+      if (selectedGroupId) next.add(selectedGroupId)
+      return next
+    })
+  }, [selectedGroupId])
+
+  useEffect(() => {
+    if (previousDatasetName.current !== dataset.name) {
+      previousDatasetName.current = dataset.name
+      setRootOpen(true)
+      setExpandedGroups(new Set(selectedGroupId ? [selectedGroupId] : []))
+    }
+  }, [dataset.name, selectedGroupId])
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredGroups = useMemo(() => {
+    if (!normalizedQuery) return dataset.groups
+    return dataset.groups.filter((group) => {
+      const haystack = [
+        group.label,
+        group.folderPath,
+        group.he?.name,
+        group.ihc?.name,
+        group.heGeojson?.name,
+        group.ihcGeojson?.name,
+        group.geojson?.name,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(normalizedQuery)
+    })
+  }, [dataset.groups, normalizedQuery])
+
   if (isCompact) {
     return (
       <aside className="flex w-[160px] shrink-0 flex-col border-r border-[#354257] bg-[#252629] transition-[width] duration-[160ms] ease-out motion-reduce:transition-none">
@@ -302,50 +346,6 @@ function Sidebar({
       </aside>
     )
   }
-
-  const [query, setQuery] = useState('')
-  const [rootOpen, setRootOpen] = useState(true)
-  const [unmatchedOpen, setUnmatchedOpen] = useState(true)
-  const [expandedGroups, setExpandedGroups] = useState(
-    () => new Set(selectedGroupId ? [selectedGroupId] : []),
-  )
-  const previousDatasetName = useRef(dataset.name)
-
-  useEffect(() => {
-    setExpandedGroups((current) => {
-      const next = new Set(current)
-      if (selectedGroupId) next.add(selectedGroupId)
-      return next
-    })
-  }, [selectedGroupId])
-
-  useEffect(() => {
-    if (previousDatasetName.current !== dataset.name) {
-      previousDatasetName.current = dataset.name
-      setRootOpen(true)
-      setExpandedGroups(new Set(selectedGroupId ? [selectedGroupId] : []))
-    }
-  }, [dataset.name, selectedGroupId])
-
-  const normalizedQuery = query.trim().toLowerCase()
-  const filteredGroups = useMemo(() => {
-    if (!normalizedQuery) return dataset.groups
-    return dataset.groups.filter((group) => {
-      const haystack = [
-        group.label,
-        group.folderPath,
-        group.he?.name,
-        group.ihc?.name,
-        group.heGeojson?.name,
-        group.ihcGeojson?.name,
-        group.geojson?.name,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-      return haystack.includes(normalizedQuery)
-    })
-  }, [dataset.groups, normalizedQuery])
 
   const toggleGroup = (id) => {
     setExpandedGroups((current) => {

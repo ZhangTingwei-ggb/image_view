@@ -9,7 +9,7 @@ import {
 } from './grouping'
 import { normalizeGeoJSON } from './geojson'
 
-const SUPPORTED_EXTENSIONS = new Set(['tif', 'png', 'geojson'])
+const SUPPORTED_EXTENSIONS = new Set(['tif', 'png', 'geojson', 'json'])
 const MASK_DIR_SEGMENT = /^masks?$/i
 const SIDE_TOKEN = '(h\\s*&\\s*e|h_e|hes|he|ihc)'
 const IMAGE_ROLE_SEGMENT = new RegExp(
@@ -101,6 +101,7 @@ function makePreparedFile(
     name: file.name,
     path,
     size: file.size,
+    lastModified: file.lastModified || 0,
     role,
     annotationSide: role === FILE_ROLE.GEOJSON ? annotationSide : null,
     image: null,
@@ -147,7 +148,9 @@ export async function prepareFiles(fileList, { onProgress } = {}) {
     const file = entry.file
     const extension = getExtension(file.name)
     const inferredRole =
-      extension === 'geojson' ? FILE_ROLE.GEOJSON : inferImageRole(file)
+      extension === 'geojson' || extension === 'json'
+        ? FILE_ROLE.GEOJSON
+        : inferImageRole(file)
     const role = entry.role || inferredRole
     const annotationSide =
       role === FILE_ROLE.GEOJSON
@@ -226,7 +229,103 @@ function fillImageData(raster, width, height) {
   return rgba
 }
 
-async function decodeWithGeoTIFF(file) {
+function normalizeMaskRgba(rgba) {
+  for (let index = 0; index < rgba.length; index += 4) {
+    const value = Math.max(rgba[index], rgba[index + 1], rgba[index + 2])
+    if (value > 127) {
+      rgba[index] = 255
+      rgba[index + 1] = 77
+      rgba[index + 2] = 109
+      rgba[index + 3] = 255
+    } else {
+      rgba[index] = 255
+      rgba[index + 1] = 77
+      rgba[index + 2] = 109
+      rgba[index + 3] = 0
+    }
+  }
+  return rgba
+}
+
+async function rasterToImage(
+  rgba,
+  width,
+  height,
+  previewWidth = width,
+  previewHeight = height,
+  frameCount = 1,
+) {
+  const canvas = document.createElement('canvas')
+  canvas.width = previewWidth
+  canvas.height = previewHeight
+
+  try {
+    const context = canvas.getContext('2d', { alpha: true })
+    context.putImageData(
+      new ImageData(rgba, previewWidth, previewHeight),
+      0,
+      0,
+    )
+    const blob = await canvasToBlob(canvas)
+    return {
+      url: URL.createObjectURL(blob),
+      width,
+      height,
+      previewWidth,
+      previewHeight,
+      frameCount,
+      isPreview: previewWidth !== width || previewHeight !== height,
+    }
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
+function decodeTiffInWorker(file, options = {}) {
+  if (typeof Worker === 'undefined') {
+    return Promise.reject(new Error('当前浏览器不支持 TIFF 解码 Worker'))
+  }
+
+  const worker = new Worker(
+    new URL('../workers/tiffDecoder.worker.js', import.meta.url),
+    { type: 'module' },
+  )
+
+  return file.arrayBuffer().then(
+    (buffer) =>
+      new Promise((resolve, reject) => {
+        const cleanup = () => worker.terminate()
+        worker.onmessage = (event) => {
+          const result = event.data
+          cleanup()
+          if (!result?.rgba) {
+            reject(new Error(result?.error || 'TIFF Worker 未返回像素数据'))
+            return
+          }
+          rasterToImage(
+            new Uint8ClampedArray(result.rgba),
+            result.width,
+            result.height,
+            result.previewWidth,
+            result.previewHeight,
+            result.frameCount,
+          ).then(resolve, reject)
+        }
+        worker.onerror = (event) => {
+          cleanup()
+          reject(new Error(event.message || 'TIFF Worker 解码失败'))
+        }
+        worker.postMessage({ buffer, mask: Boolean(options.mask) }, [buffer])
+      }),
+    (error) => {
+      worker.terminate()
+      throw error
+    },
+  )
+}
+
+async function decodeWithGeoTIFF(file, { mask = false } = {}) {
   const { fromArrayBuffer } = await import('geotiff')
   const buffer = await file.arrayBuffer()
   const tiff = await fromArrayBuffer(buffer)
@@ -265,34 +364,18 @@ async function decodeWithGeoTIFF(file) {
   if (!raster?.length) throw new Error('TIFF 像素数据为空')
 
   const rgba = fillImageData(raster, previewWidth, previewHeight)
-  const canvas = document.createElement('canvas')
-  canvas.width = previewWidth
-  canvas.height = previewHeight
-
-  try {
-    const context = canvas.getContext('2d', { alpha: false })
-    context.putImageData(
-      new ImageData(rgba, previewWidth, previewHeight),
-      0,
-      0,
-    )
-    const blob = await canvasToBlob(canvas)
-    return {
-      url: URL.createObjectURL(blob),
-      width,
-      height,
-      previewWidth,
-      previewHeight,
-      frameCount,
-      isPreview: previewWidth !== width || previewHeight !== height,
-    }
-  } finally {
-    canvas.width = 0
-    canvas.height = 0
-  }
+  if (mask) normalizeMaskRgba(rgba)
+  return rasterToImage(
+    rgba,
+    width,
+    height,
+    previewWidth,
+    previewHeight,
+    frameCount,
+  )
 }
 
-async function decodeWithUTIF(file) {
+async function decodeWithUTIF(file, { mask = false } = {}) {
   const UTIFModule = await import('utif')
   const UTIF = UTIFModule.default || UTIFModule
   const buffer = await file.arrayBuffer()
@@ -307,51 +390,35 @@ async function decodeWithUTIF(file) {
   }, ifds[0])
 
   UTIF.decodeImage(buffer, ifd)
-  const rgba = UTIF.toRGBA8(ifd)
+  const rgba = new Uint8ClampedArray(UTIF.toRGBA8(ifd))
   const width = ifd.width
   const height = ifd.height
   if (!rgba?.length || !width || !height) {
     throw new Error('TIFF 图像帧解码失败或尺寸无效')
   }
+  if (mask) normalizeMaskRgba(rgba)
 
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-
-  try {
-    const context = canvas.getContext('2d', { alpha: false })
-    context.putImageData(
-      new ImageData(new Uint8ClampedArray(rgba), width, height),
-      0,
-      0,
-    )
-    const blob = await canvasToBlob(canvas)
-    return {
-      url: URL.createObjectURL(blob),
-      width,
-      height,
-      previewWidth: width,
-      previewHeight: height,
-      frameCount: ifds.length,
-      isPreview: false,
-    }
-  } finally {
-    canvas.width = 0
-    canvas.height = 0
-  }
+  return rasterToImage(new Uint8ClampedArray(rgba), width, height, width, height, ifds.length)
 }
 
 /** Decode a TIFF (including BigTIFF) into a browser-displayable object URL. */
-export async function decodeTiffFile(file) {
+export async function decodeTiffFile(file, options = {}) {
+  try {
+    return await decodeTiffInWorker(file, options)
+  } catch {
+    // Older browsers and restricted preview environments fall back to the
+    // existing main-thread decoders below.
+  }
+
   let primaryError
   try {
-    return await decodeWithGeoTIFF(file)
+    return await decodeWithGeoTIFF(file, options)
   } catch (error) {
     primaryError = error
   }
 
   try {
-    return await decodeWithUTIF(file)
+    return await decodeWithUTIF(file, options)
   } catch (fallbackError) {
     const primaryMessage =
       primaryError instanceof Error ? primaryError.message : String(primaryError)
@@ -381,10 +448,13 @@ async function loadImageSource(file) {
 /**
  * Decode a binary tumor mask (0/255 PNG) into a transparent red overlay.
  * The black background becomes fully transparent so it can sit on top of the
- * slide instead of covering it. TIFF masks go through the normal TIFF decoder.
+ * slide instead of covering it. TIFF masks use the same transparent conversion
+ * in the decode Worker and the main-thread fallback.
  */
 export async function decodeMaskFile(file) {
-  if (getExtension(file.name) === 'tif') return decodeTiffFile(file)
+  if (getExtension(file.name) === 'tif') {
+    return decodeTiffFile(file, { mask: true })
+  }
 
   const source = await loadImageSource(file)
   const width = source.width || source.naturalWidth

@@ -23,6 +23,7 @@ export function attachAnnotationTools(map, options) {
     tool,
     brushRadius = 24,
     annotationOffset = { x: 0, y: 0 },
+    imageOffset = { x: 0, y: 0 },
     imageHeight = 1000,
     imageWidth = 1000,
     onRegion,
@@ -50,8 +51,8 @@ export function attachAnnotationTools(map, options) {
   container.appendChild(cursor)
 
   const toImagePoint = (latlng) => [
-    Number(latlng.lng) - (maskCoordinateMode ? 0 : annotationOffset.x),
-    imageHeight - Number(latlng.lat) - (maskCoordinateMode ? 0 : annotationOffset.y),
+    Number(latlng.lng) - (maskCoordinateMode ? imageOffset.x : annotationOffset.x),
+    imageHeight - Number(latlng.lat) - (maskCoordinateMode ? imageOffset.y : annotationOffset.y),
   ]
 
   const brushRadiusScreen = () => Math.max(1.5, brushRadius * scaleNow())

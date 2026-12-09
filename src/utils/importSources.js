@@ -91,7 +91,7 @@ export function classifyImportEntry(entry) {
     webkitRelativePath: path,
   }
 
-  if (extension === 'geojson') {
+  if (extension === 'geojson' || extension === 'json') {
     const side = inferAnnotationSide(pathAwareFile)
     if (side === FILE_ROLE.HE) return IMPORT_SLOT_KEYS.HE_GEOJSON
     if (side === FILE_ROLE.IHC) return IMPORT_SLOT_KEYS.IHC_GEOJSON

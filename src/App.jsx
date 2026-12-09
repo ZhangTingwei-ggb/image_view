@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { UploadCloud } from 'lucide-react'
 import TopBar from './components/TopBar'
-import HelpDialog from './components/HelpDialog'
 import Sidebar from './components/Sidebar'
 import CaseStrip from './components/CaseStrip'
 import StatsPanel from './components/StatsPanel'
@@ -11,7 +19,6 @@ import AnnotationBar from './components/AnnotationBar'
 import MaskBar from './components/MaskBar'
 import ToastViewport from './components/ToastViewport'
 import ImportOverlay from './components/ImportOverlay'
-import ImportSourcesDialog from './components/ImportSourcesDialog'
 import WorkspaceEmpty from './components/WorkspaceEmpty'
 import { createDemoDataset } from './data/demo'
 import { FILE_ROLE, groupFiles } from './utils/grouping'
@@ -39,7 +46,6 @@ import {
   DAB_THRESHOLD_DEFAULT,
   DAB_THRESHOLD_STEP,
   hasDabMetrics,
-  isDabPositive,
 } from './utils/dabGrades'
 import {
   getGroupAnnotations,
@@ -47,7 +53,9 @@ import {
 } from './utils/manualAnnotations'
 import {
   getDatasetStorageKey,
+  getLegacyDatasetStorageKey,
   getGroupStorageKey,
+  getLegacyGroupStorageKey,
   loadGroupAnnotation,
   saveGroupAnnotation,
 } from './utils/annotationStore'
@@ -63,6 +71,8 @@ import {
 
 const EMPTY_OFFSET = Object.freeze({ x: 0, y: 0 })
 const NOOP = () => {}
+const HelpDialog = lazy(() => import('./components/HelpDialog'))
+const ImportSourcesDialog = lazy(() => import('./components/ImportSourcesDialog'))
 
 const DROP_ROLE_CONFIG = {
   heImages: { role: FILE_ROLE.HE, prefix: 'he', annotationSide: null },
@@ -183,6 +193,8 @@ export default function App() {
   })
   const [imageCache, setImageCache] = useState({})
   const [geojsonCache, setGeojsonCache] = useState({})
+  const persistenceSnapshotRef = useRef(null)
+  persistenceSnapshotRef.current = { dataset, manualState }
 
   const fileInputRef = useRef(null)
   const objectUrlsRef = useRef(new Set())
@@ -269,7 +281,13 @@ export default function App() {
   const maskOps = selectedAnnotations.maskOps || []
   const editedMask = useEditedMask(resolvedMaskFile?.image, maskOps)
   const viewMaskFile = useMemo(() => {
-    if (!resolvedMaskFile || !editedMask.preview) return resolvedMaskFile
+    if (
+      !resolvedMaskFile ||
+      !editedMask.preview ||
+      editedMask.sourceUrl !== resolvedMaskFile.image?.url
+    ) {
+      return resolvedMaskFile
+    }
     return {
       ...resolvedMaskFile,
       image: {
@@ -281,7 +299,11 @@ export default function App() {
     }
   }, [resolvedMaskFile, editedMask.preview])
   const maskEditAvailable = Boolean(
-    selectedGroup?.mask && resolvedMaskFile?.image?.url && editedMask.surface,
+    selectedGroup?.mask &&
+      resolvedMaskFile?.image?.url &&
+      editedMask.surface &&
+      editedMask.sourceUrl === resolvedMaskFile.image.url &&
+      !editedMask.loading,
   )
   const canExportMask = maskEditAvailable
 
@@ -315,13 +337,14 @@ export default function App() {
     const set = new Set()
     if (!ihcFeatures) return set
     ihcFeatures.forEach((feature, index) => {
-      if (!isDabPositive(feature, dabThreshold)) return
-      set.add(ihcFeatureKeys[index])
+      const key = ihcFeatureKeys[index]
+      if (autoGrades[key] !== 'strong') return
+      set.add(key)
       const name = feature?.properties?.name
       if (name) set.add(String(name))
     })
     return set
-  }, [ihcFeatures, ihcFeatureKeys, dabThreshold])
+  }, [autoGrades, ihcFeatures, ihcFeatureKeys])
 
   const dabHeData = useMemo(
     () => applyDabToHeData(resolvedHeAnnotationFile?.geojson, positiveIhcKeySet),
@@ -368,6 +391,14 @@ export default function App() {
   )
   const groupStorageKey = useMemo(
     () => getGroupStorageKey(selectedGroup),
+    [selectedGroup],
+  )
+  const legacyDatasetStorageKey = useMemo(
+    () => getLegacyDatasetStorageKey(dataset),
+    [dataset],
+  )
+  const legacyGroupStorageKey = useMemo(
+    () => getLegacyGroupStorageKey(selectedGroup),
     [selectedGroup],
   )
 
@@ -637,8 +668,11 @@ export default function App() {
       if (!nextGroup) return
       setAnchorMode(false)
       setAnchorPair(null)
-      // Mask editing only applies to patches that actually carry a mask.
-      if (!nextGroup.mask) setMaskMode(false)
+      setRegistrationOpen(false)
+      setAnnotationMode(false)
+      setStatsOpen(false)
+      setMaskMode(false)
+      setMaskVisible(false)
       setSelectedGroupId(id)
       setSidebarOpen(false)
       setFitNonce((value) => value + 1)
@@ -820,7 +854,7 @@ export default function App() {
   }, [])
 
   const handleSelectMaskTool = useCallback((tool) => {
-    if (!['lasso', 'brush', 'eraser'].includes(tool)) return
+    if (!['pointer', 'lasso', 'brush', 'eraser'].includes(tool)) return
     setMaskTool(tool)
   }, [])
 
@@ -916,6 +950,7 @@ export default function App() {
       brushRadius,
       activeGrade,
       offset: annotationOffset,
+      imageOffset,
       // The legacy freehand tumor region layer is retired: lasso strokes now
       // edit the imported mask only, so no vector regions are rendered.
       regions: [],
@@ -942,6 +977,7 @@ export default function App() {
       ihcFeatureKeys,
       manualGrades,
       annotationOffset,
+      imageOffset,
       autoGrades,
       showGrades,
     ],
@@ -1086,20 +1122,39 @@ export default function App() {
     if (!selectedGroupId || !datasetStorageKey || !groupStorageKey) return
     if (manualState.byGroup[selectedGroupId]) return
     let cancelled = false
-    loadGroupAnnotation(datasetStorageKey, groupStorageKey).then((payload) => {
+    const candidates = [
+      [datasetStorageKey, groupStorageKey],
+      [datasetStorageKey, legacyGroupStorageKey],
+      [legacyDatasetStorageKey, groupStorageKey],
+      [legacyDatasetStorageKey, legacyGroupStorageKey],
+    ].filter(([datasetKey, groupKey], index, all) =>
+      datasetKey && groupKey &&
+      all.findIndex(([candidateDataset, candidateGroup]) =>
+        candidateDataset === datasetKey && candidateGroup === groupKey,
+      ) === index,
+    )
+
+    ;(async () => {
+      let payload = null
+      for (const [datasetKey, groupKey] of candidates) {
+        payload = await loadGroupAnnotation(datasetKey, groupKey)
+        if (payload) break
+      }
       if (cancelled || !payload) return
       dispatchManual({
         type: 'hydrate',
         groupId: selectedGroupId,
         payload,
       })
-    })
+    })()
     return () => {
       cancelled = true
     }
   }, [
     datasetStorageKey,
     groupStorageKey,
+    legacyDatasetStorageKey,
+    legacyGroupStorageKey,
     manualState.byGroup,
     selectedGroupId,
   ])
@@ -1108,11 +1163,14 @@ export default function App() {
   useEffect(() => {
     if (!datasetStorageKey) return undefined
     const timer = window.setTimeout(() => {
-      Object.entries(manualState.byGroup).forEach(([groupId, payload]) => {
-        const group = dataset.groups.find((candidate) => candidate.id === groupId)
+      const snapshot = persistenceSnapshotRef.current
+      if (!snapshot) return
+      const currentDatasetKey = getDatasetStorageKey(snapshot.dataset)
+      Object.entries(snapshot.manualState.byGroup).forEach(([groupId, payload]) => {
+        const group = snapshot.dataset.groups.find((candidate) => candidate.id === groupId)
         const key = getGroupStorageKey(group)
         if (!key) return
-        saveGroupAnnotation(datasetStorageKey, key, {
+        saveGroupAnnotation(currentDatasetKey, key, {
           region: payload.region,
           grades: payload.grades,
           maskOps: payload.maskOps || [],
@@ -1121,6 +1179,33 @@ export default function App() {
     }, 500)
     return () => window.clearTimeout(timer)
   }, [dataset.groups, datasetStorageKey, manualState.byGroup])
+
+  useEffect(() => {
+    const flushPending = () => {
+      const snapshot = persistenceSnapshotRef.current
+      if (!snapshot) return
+      const currentDatasetKey = getDatasetStorageKey(snapshot.dataset)
+      Object.entries(snapshot.manualState.byGroup).forEach(([groupId, payload]) => {
+        const group = snapshot.dataset.groups.find((candidate) => candidate.id === groupId)
+        const key = getGroupStorageKey(group)
+        if (!key) return
+        saveGroupAnnotation(currentDatasetKey, key, {
+          region: payload.region,
+          grades: payload.grades,
+          maskOps: payload.maskOps || [],
+        })
+      })
+    }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPending()
+    }
+    window.addEventListener('pagehide', flushPending)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('pagehide', flushPending)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [])
 
   const openImportPicker = useCallback(() => {
     if (isImporting) return
@@ -1192,7 +1277,7 @@ export default function App() {
       setAnnotationMode(false)
       setMaskMode(false)
       setAnnotationTool('pointer')
-      setMaskTool('lasso')
+      setMaskTool('pointer')
       setDabThreshold(DAB_THRESHOLD_DEFAULT)
       setShowGrades(true)
       setStatsOpen(false)
@@ -1444,7 +1529,7 @@ export default function App() {
     setAnnotationMode(false)
     setMaskMode(false)
     setAnnotationTool('pointer')
-    setMaskTool('lasso')
+    setMaskTool('pointer')
     setDabThreshold(DAB_THRESHOLD_DEFAULT)
     setShowGrades(true)
     setStatsOpen(false)
@@ -1477,7 +1562,7 @@ export default function App() {
         multiple
         webkitdirectory=""
         directory=""
-        accept=".tif,.tiff,.png,.geojson"
+         accept=".tif,.tiff,.png,.geojson,.json"
         onChange={handleFolderSelection}
         className="hidden"
         aria-hidden="true"
@@ -1758,7 +1843,11 @@ export default function App() {
         )}
       </div>
 
-      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
+      {helpOpen && (
+        <Suspense fallback={null}>
+          <HelpDialog onClose={() => setHelpOpen(false)} />
+        </Suspense>
+      )}
 
       {dragActive && !sourcesDialogOpen && !isImporting && (
         <div className="pointer-events-none fixed inset-0 z-[9100] flex items-center justify-center bg-[#0d1014]/72 p-6 backdrop-blur-[2px]">
@@ -1778,14 +1867,16 @@ export default function App() {
       )}
 
       {sourcesDialogOpen && (
-        <ImportSourcesDialog
-          onClose={() => setSourcesDialogOpen(false)}
-          onImport={handleSourceImport}
-          onSingleFolder={() => {
-            setSourcesDialogOpen(false)
-            openImportPicker()
-          }}
-        />
+        <Suspense fallback={null}>
+          <ImportSourcesDialog
+            onClose={() => setSourcesDialogOpen(false)}
+            onImport={handleSourceImport}
+            onSingleFolder={() => {
+              setSourcesDialogOpen(false)
+              openImportPicker()
+            }}
+          />
+        </Suspense>
       )}
 
       {isImporting && <ImportOverlay progress={importProgress} />}

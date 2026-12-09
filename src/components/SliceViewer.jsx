@@ -303,7 +303,11 @@ function SliceViewer({
       if (cursorFrameRef.current) return
       cursorFrameRef.current = window.requestAnimationFrame(() => {
         cursorFrameRef.current = 0
-        setCursor({ x: event.latlng.lng, y: event.latlng.lat })
+        const height = viewRef.current.image?.height
+        setCursor({
+          x: event.latlng.lng,
+          y: height ? height - event.latlng.lat : event.latlng.lat,
+        })
       })
     }
 
@@ -764,6 +768,10 @@ function SliceViewer({
       tool: annotationTool,
       brushRadius: annotation.brushRadius,
       annotationOffset: annotation.offset || EMPTY_OFFSET,
+      imageOffset:
+        maskEditing && kind === 'ihc'
+          ? annotation.imageOffset || EMPTY_OFFSET
+          : EMPTY_OFFSET,
       imageHeight: image.height,
       imageWidth: image.width,
       maskCoordinateMode: maskEditing,
@@ -784,6 +792,8 @@ function SliceViewer({
     annotation?.brushRadius,
     annotation?.offset?.x,
     annotation?.offset?.y,
+    annotation?.imageOffset?.x,
+    annotation?.imageOffset?.y,
     maskEditMode,
     annotation?.maskEditing,
     annotation?.onMaskEdit,

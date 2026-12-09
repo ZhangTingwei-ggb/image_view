@@ -34,6 +34,18 @@ function openDatabase() {
 /** Stable identity for a dataset across re-imports of the same files. */
 export function getDatasetStorageKey(dataset) {
   if (!dataset) return null
+  const signature = (dataset.files || [])
+    .map((file) =>
+      [file.path || file.name || '', file.size || 0, file.lastModified || 0].join(':'),
+    )
+    .sort()
+    .join('|')
+  return `${dataset.name || 'dataset'}::${signature}`
+}
+
+/** Key format used before file metadata was included in the identity. */
+export function getLegacyDatasetStorageKey(dataset) {
+  if (!dataset) return null
   const first = dataset.files?.[0]
   return `${dataset.name || 'dataset'}::${dataset.files?.length || 0}::${
     first?.name || ''
@@ -42,6 +54,18 @@ export function getDatasetStorageKey(dataset) {
 
 /** Stable identity for a slice group across re-imports. */
 export function getGroupStorageKey(group) {
+  if (!group) return null
+  return [
+    group.he?.name || '',
+    group.ihc?.name || '',
+    group.heGeojson?.name || '',
+    group.ihcGeojson?.name || '',
+    group.mask?.name || '',
+  ].join('|')
+}
+
+/** Group key used before Mask became part of the persisted identity. */
+export function getLegacyGroupStorageKey(group) {
   if (!group) return null
   return [
     group.he?.name || '',

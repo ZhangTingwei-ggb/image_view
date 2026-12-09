@@ -13,6 +13,8 @@ import {
 export function useEditedMask(image, operations) {
   const [preview, setPreview] = useState(null)
   const [surface, setSurface] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [sourceUrl, setSourceUrl] = useState(null)
   const previewUrlRef = useRef(null)
 
   useEffect(
@@ -24,13 +26,20 @@ export function useEditedMask(image, operations) {
 
   useEffect(() => {
     const url = image?.url
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = null
+    }
+    setPreview(null)
+    setSurface(null)
+    setSourceUrl(null)
     if (!url) {
-      setPreview(null)
-      setSurface(null)
+      setLoading(false)
       return undefined
     }
 
     let cancelled = false
+    setLoading(true)
     createBinaryMaskSurface(url)
       .then(async (nextSurface) => {
         applyMaskOperations(nextSurface, operations)
@@ -39,15 +48,18 @@ export function useEditedMask(image, operations) {
           URL.revokeObjectURL(tintedUrl)
           return
         }
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
         previewUrlRef.current = tintedUrl
         setPreview({ url: tintedUrl, width: nextSurface.width, height: nextSurface.height })
         setSurface(nextSurface)
+        setSourceUrl(url)
+        setLoading(false)
       })
       .catch(() => {
         if (cancelled) return
         setPreview(null)
         setSurface(null)
+        setSourceUrl(null)
+        setLoading(false)
       })
 
     return () => {
@@ -55,5 +67,5 @@ export function useEditedMask(image, operations) {
     }
   }, [image?.url, operations])
 
-  return { preview, surface }
+  return { preview, surface, loading, sourceUrl }
 }

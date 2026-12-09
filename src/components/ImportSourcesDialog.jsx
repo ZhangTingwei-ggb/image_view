@@ -155,7 +155,9 @@ function isManualPair(selections) {
 }
 
 function slotAccepts(slot, file) {
-  if (slot.extension === 'geojson') return getExtension(file.name) === 'geojson'
+  if (slot.extension === 'geojson') {
+    return ['geojson', 'json'].includes(getExtension(file.name))
+  }
   if (slot.extension === 'png') {
     return ['png', 'tif'].includes(getExtension(file.name))
   }
@@ -163,7 +165,7 @@ function slotAccepts(slot, file) {
 }
 
 function slotAcceptAttr(slot) {
-  if (slot.extension === 'geojson') return '.geojson'
+  if (slot.extension === 'geojson') return '.geojson,.json'
   if (slot.extension === 'png') return '.png,.tif,.tiff'
   return '.tif,.tiff'
 }

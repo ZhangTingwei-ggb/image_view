@@ -608,6 +608,7 @@ export function groupFiles(files = [], { forceSingleGroup = false } = {}) {
 
   const unmatched = files.filter((file) => {
     if (file.role === FILE_ROLE.HE || file.role === FILE_ROLE.IHC) return false
+    if (file.role === FILE_ROLE.MASK) return !assignedMask.has(file.id)
     if (file.role === FILE_ROLE.GEOJSON) {
       return !assignedGeo.has(file.id) && !duplicateIds.has(file.id)
     }
