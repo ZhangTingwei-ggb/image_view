@@ -39,6 +39,12 @@ const TOOLS = [
   },
 ]
 
+const MASK_LABELS = [
+  { key: 'dcis', label: '导管原位癌', shortcut: '1', color: '#f0a34a' },
+  { key: 'invasive', label: '浸润性癌', shortcut: '2', color: '#ed6a79' },
+  { key: 'other', label: '其他', shortcut: '3', color: '#8292a8' },
+]
+
 function sliderBackground(value, min, max, color) {
   const percent = ((value - min) / (max - min)) * 100
   return `linear-gradient(to right, ${color} 0%, ${color} ${percent}%, rgba(255,255,255,0.12) ${percent}%, rgba(255,255,255,0.12) 100%)`
@@ -61,6 +67,10 @@ export default function MaskBar({
   onClearMask,
   canExportMask,
   onExportMask,
+  canExportTrainingMask,
+  onExportTrainingMask,
+  maskLabel = 'other',
+  onSelectMaskLabel,
   onClose,
   embedded = false,
 }) {
@@ -91,6 +101,38 @@ export default function MaskBar({
             >
               <Icon className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>{item.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        role="group"
+        aria-label="Mask 类别"
+        className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] p-0.5"
+        title="为当前整张 Mask 选择类别；快捷键 1 / 2 / 3"
+      >
+        {MASK_LABELS.map((item) => {
+          const active = maskLabel === item.key
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => onSelectMaskLabel?.(item.key)}
+              aria-pressed={active}
+              title={`${item.label}（快捷键 ${item.shortcut}）`}
+              className={`flex h-7 items-center gap-1 rounded px-1.5 text-[9px] transition-colors ${
+                active
+                  ? 'bg-[#3d4557] text-[#e8ecf2]'
+                  : 'text-[#8f98a4] hover:bg-white/[0.04] hover:text-[#d2dded]'
+              }`}
+            >
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: item.color }}
+              />
+              <span>{item.label}</span>
+              <span className="font-mono text-[8px] opacity-60">{item.shortcut}</span>
             </button>
           )
         })}
@@ -213,6 +255,16 @@ export default function MaskBar({
         >
           <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
           <span className="mask-aux">导出 Mask</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportTrainingMask}
+          disabled={!canExportTrainingMask}
+          title="导出 8 位类别 PNG：背景/其他 0，导管原位癌 1，浸润性癌 2"
+          className="flex h-7 items-center gap-1 rounded-md border border-[#52745f]/70 bg-[#23352b] px-1.5 text-[9.5px] text-[#b7e3c5] transition-colors hover:border-[#6e9b7c] hover:text-[#dcf2e2] disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span className="mask-aux">导出类别</span>
         </button>
         <button
           type="button"

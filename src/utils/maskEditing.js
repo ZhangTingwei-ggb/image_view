@@ -154,6 +154,32 @@ export async function makeBinaryMaskPng(surface) {
   return blob
 }
 
+/**
+ * Export a single-class segmentation mask as an 8-bit grayscale PNG.
+ * Background and "other" are 0, DCIS is 1, and invasive carcinoma is 2.
+ */
+export async function makeClassMaskPng(surface, label = 'other') {
+  const classValue =
+    label === 'dcis' ? 1 : label === 'invasive' ? 2 : 0
+  const canvas = document.createElement('canvas')
+  canvas.width = surface.width
+  canvas.height = surface.height
+  const context = canvas.getContext('2d')
+  const pixels = surface.context.getImageData(0, 0, surface.width, surface.height)
+  for (let index = 0; index < pixels.data.length; index += 4) {
+    const value = pixels.data[index + 3] > 127 ? classValue : 0
+    pixels.data[index] = value
+    pixels.data[index + 1] = value
+    pixels.data[index + 2] = value
+    pixels.data[index + 3] = 255
+  }
+  context.putImageData(pixels, 0, 0)
+  const blob = await canvasToBlob(canvas)
+  canvas.width = 0
+  canvas.height = 0
+  return blob
+}
+
 export function downloadPngBlob(blob, fileName) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')

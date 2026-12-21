@@ -17,6 +17,8 @@ import {
   getLegacyGroupStorageKey,
 } from './annotationStore.js'
 import { translateGeoJSON } from './geojson.js'
+import { manualAnnotationsReducer } from './manualAnnotations.js'
+import { prepareYoloWsiImport } from './yoloWsi.js'
 
 function file(id, name, role) {
   return { id, name, path: `case/${name}`, role }
@@ -145,4 +147,71 @@ test('registered GeoJSON shifts coordinates without changing the source', () => 
   assert.deepEqual(translated.features[0].geometry.coordinates, [9, 23, 2])
   assert.deepEqual(source.features[0].geometry.coordinates, [12, 18, 2])
   assert.equal(translated.features[0].properties.label, 'kept')
+})
+
+test('Mask class labels are preserved through reducer history', () => {
+  const initial = { byGroup: {}, history: {} }
+  const labeled = manualAnnotationsReducer(initial, {
+    type: 'mask-label',
+    groupId: 'case-1',
+    label: 'dcis',
+  })
+
+  assert.equal(labeled.byGroup['case-1'].maskLabel, 'dcis')
+  const undone = manualAnnotationsReducer(labeled, {
+    type: 'undo',
+    groupId: 'case-1',
+  })
+  assert.equal(undone.byGroup['case-1'].maskLabel, 'other')
+  const redone = manualAnnotationsReducer(undone, {
+    type: 'redo',
+    groupId: 'case-1',
+  })
+  assert.equal(redone.byGroup['case-1'].maskLabel, 'dcis')
+})
+
+test('IHC_YOLO WSI import resolves its streamable image and GeoJSON assets', async () => {
+  const manifest = {
+    format: 'pathoalign-wsi',
+    version: 1,
+    image: {
+      file: 'wsi_pyramid.bin',
+      width: 2048,
+      height: 1024,
+      tile_size: 256,
+      max_level: 3,
+      tiles: { '0/0_0.jpg': [0, 128] },
+    },
+    points_file: 'points.geojson',
+    prediction_tiles: [
+      {
+        file: 'image_patch_case/ihc_geo/tile.geojson',
+        origin_grid: [0, 0],
+        width: 1000,
+        height: 1000,
+      },
+    ],
+  }
+  const textFile = (name, text = '') => ({
+    name,
+    text: async () => text,
+  })
+  const imported = await prepareYoloWsiImport([
+    {
+      path: 'run/image_view_wsi.json',
+      file: textFile('image_view_wsi.json', JSON.stringify(manifest)),
+    },
+    { path: 'run/wsi_pyramid.bin', file: textFile('wsi_pyramid.bin') },
+    { path: 'run/points.geojson', file: textFile('points.geojson') },
+    {
+      path: 'run/image_patch_case/ihc_geo/tile.geojson',
+      file: textFile('tile.geojson'),
+    },
+  ])
+
+  assert.equal(imported.manifest.image.width, 2048)
+  assert.equal(imported.predictionTiles.length, 1)
+  assert.equal(imported.predictionTiles[0].origin_grid[0], 0)
+  assert.equal(imported.archiveFile.name, 'wsi_pyramid.bin')
+  assert.equal(imported.pointsFile.name, 'points.geojson')
 })

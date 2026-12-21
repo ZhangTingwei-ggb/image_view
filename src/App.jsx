@@ -20,6 +20,7 @@ import MaskBar from './components/MaskBar'
 import ToastViewport from './components/ToastViewport'
 import ImportOverlay from './components/ImportOverlay'
 import WorkspaceEmpty from './components/WorkspaceEmpty'
+import YoloWsiViewer from './components/YoloWsiViewer'
 import { createDemoDataset } from './data/demo'
 import { FILE_ROLE, groupFiles } from './utils/grouping'
 import {
@@ -61,6 +62,7 @@ import {
 } from './utils/annotationStore'
 import {
   downloadPngBlob,
+  makeClassMaskPng,
   makeBinaryMaskPng,
 } from './utils/maskEditing'
 import { useEditedMask } from './hooks/useEditedMask'
@@ -68,6 +70,7 @@ import {
   collectDroppedEntries,
   splitEntriesByRole,
 } from './utils/importSources'
+import { prepareYoloWsiImport } from './utils/yoloWsi'
 
 const EMPTY_OFFSET = Object.freeze({ x: 0, y: 0 })
 const NOOP = () => {}
@@ -143,6 +146,7 @@ export default function App() {
   }
 
   const [dataset, setDataset] = useState(initialDatasetRef.current)
+  const [wsiCase, setWsiCase] = useState(null)
   const [selectedGroupId, setSelectedGroupId] = useState(
     () => initialDatasetRef.current.groups[0]?.id || null,
   )
@@ -279,6 +283,7 @@ export default function App() {
   const gradedCount = Object.keys(manualGrades).length
 
   const maskOps = selectedAnnotations.maskOps || []
+  const maskLabel = selectedAnnotations.maskLabel || 'other'
   const editedMask = useEditedMask(resolvedMaskFile?.image, maskOps)
   const viewMaskFile = useMemo(() => {
     if (
@@ -666,18 +671,19 @@ export default function App() {
       if (id === selectedGroupId) return
       const nextGroup = dataset.groups.find((group) => group.id === id)
       if (!nextGroup) return
+      const keepMaskMode = maskMode && Boolean(nextGroup.mask)
       setAnchorMode(false)
       setAnchorPair(null)
       setRegistrationOpen(false)
       setAnnotationMode(false)
       setStatsOpen(false)
-      setMaskMode(false)
-      setMaskVisible(false)
+      setMaskMode(keepMaskMode)
+      setMaskVisible(keepMaskMode)
       setSelectedGroupId(id)
       setSidebarOpen(false)
       setFitNonce((value) => value + 1)
     },
-    [dataset.groups, selectedGroupId],
+    [dataset.groups, maskMode, selectedGroupId],
   )
 
   const handleSelectAlignTarget = useCallback((target) => {
@@ -858,6 +864,18 @@ export default function App() {
     setMaskTool(tool)
   }, [])
 
+  const handleSelectMaskLabel = useCallback(
+    (label) => {
+      if (!selectedGroupId || !['other', 'dcis', 'invasive'].includes(label)) return
+      dispatchManual({
+        type: 'mask-label',
+        groupId: selectedGroupId,
+        label,
+      })
+    },
+    [selectedGroupId],
+  )
+
   const handleGradeStart = useCallback(() => {
     if (!selectedGroupId) return
     dispatchManual({ type: 'grade-start', groupId: selectedGroupId })
@@ -942,6 +960,38 @@ export default function App() {
       )
     }
   }, [editedMask.surface, selectedGroup?.mask, pushToast])
+
+  const handleExportTrainingMask = useCallback(async () => {
+    if (!editedMask.surface || !selectedGroup?.mask) {
+      pushToast('当前切片组没有可导出的 Mask', 'warning')
+      return
+    }
+    try {
+      const blob = await makeClassMaskPng(editedMask.surface, maskLabel)
+      const baseName = selectedGroup.mask.name.replace(/\.[^.]+$/, '') || 'mask'
+      const name = `${baseName}_class.png`
+      downloadPngBlob(blob, name)
+      const classId =
+        maskLabel === 'dcis' ? 1 : maskLabel === 'invasive' ? 2 : 0
+      const className =
+        maskLabel === 'dcis'
+          ? '导管原位癌区域'
+          : maskLabel === 'invasive'
+            ? '浸润性癌区域'
+            : '其他'
+      pushToast(
+        '训练类别 Mask 已导出',
+        'success',
+        `${name} · 当前 Mask 前景类别 ${classId}（${className}）；背景为 0`,
+      )
+    } catch (error) {
+      pushToast(
+        '类别 Mask 导出失败',
+        'error',
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+  }, [editedMask.surface, maskLabel, pushToast, selectedGroup?.mask])
 
   const annotationEditing = useMemo(
     () => ({
@@ -1038,6 +1088,13 @@ export default function App() {
             return
           }
         }
+        if (!modifier && !event.altKey && ['1', '2', '3'].includes(event.key)) {
+          event.preventDefault()
+          handleSelectMaskLabel(
+            { 1: 'dcis', 2: 'invasive', 3: 'other' }[event.key],
+          )
+          return
+        }
         // Mask editing owns the arrow keys; never nudge the image here.
         if (arrowVectors[event.key]) {
           event.preventDefault()
@@ -1109,6 +1166,7 @@ export default function App() {
     handleRedoAnnotations,
     handleSelectGrade,
     handleSelectMaskTool,
+    handleSelectMaskLabel,
     handleUndoAnnotations,
     isImporting,
     maskMode,
@@ -1174,6 +1232,7 @@ export default function App() {
           region: payload.region,
           grades: payload.grades,
           maskOps: payload.maskOps || [],
+          maskLabel: payload.maskLabel || 'other',
         })
       })
     }, 500)
@@ -1193,6 +1252,7 @@ export default function App() {
           region: payload.region,
           grades: payload.grades,
           maskOps: payload.maskOps || [],
+          maskLabel: payload.maskLabel || 'other',
         })
       })
     }
@@ -1233,6 +1293,87 @@ export default function App() {
     })
 
     try {
+      const importedWsi = await prepareYoloWsiImport(entries)
+      if (importedWsi) {
+        const manifest = importedWsi.manifest
+        const caseName = manifest.slide_name || datasetName || 'IHC WSI'
+        const previousUrls = new Set(objectUrlsRef.current)
+        datasetEpochRef.current += 1
+        imageCacheRef.current = {}
+        geojsonCacheRef.current = {}
+        setImageCache({})
+        setGeojsonCache({})
+        const group = {
+          id: `wsi-${caseName}`,
+          label: caseName,
+          fullLabel: caseName,
+          folderPath: '',
+          he: null,
+          ihc: null,
+          heGeojson: null,
+          ihcGeojson: null,
+          geojson: null,
+          mask: null,
+          files: [],
+          fileCount: entries.length,
+          isManual: false,
+          wsi: true,
+        }
+        const nextDataset = {
+          name: datasetName || caseName,
+          source: 'ihc-yolo-wsi',
+          files: [],
+          groups: [group],
+          unmatched: [],
+          stats: {
+            total: entries.length,
+            groups: 1,
+            he: 0,
+            ihc: 1,
+            geojson: 1,
+            mask: 0,
+            matchedMask: 0,
+            matchedGeojson: 1,
+            duplicates: 0,
+            pairs: 0,
+            singles: 1,
+            tilePairs: 0,
+          },
+        }
+        setDataset(nextDataset)
+        setWsiCase(importedWsi)
+        setSelectedGroupId(group.id)
+        setAnnotationOffsets({})
+        setImageOffsets({})
+        setAlignTarget('image')
+        setAnchorMode(false)
+        setAnchorPair(null)
+        setRegistrationOpen(false)
+        setAnnotationMode(false)
+        setMaskMode(false)
+        setAnnotationTool('pointer')
+        setMaskTool('pointer')
+        setStatsOpen(false)
+        setLayerVisibility(createDefaultLayerVisibility())
+        setMaskVisible(false)
+        setSourcesDialogOpen(false)
+        setSidebarOpen(false)
+        dispatchManual({ type: 'reset' })
+        setFitNonce((value) => value + 1)
+        pushToast(
+          'IHC_YOLO WSI 已载入',
+          'success',
+          `${manifest.stain || 'IHC'} · ${manifest.whole_slide_processed ? '整张切片' : 'ROI 区域'} · ${importedWsi.predictionTiles.length.toLocaleString()} 个预测图块`,
+        )
+        window.setTimeout(() => {
+          previousUrls.forEach((url) => {
+            URL.revokeObjectURL(url)
+            objectUrlsRef.current.delete(url)
+          })
+        }, 1000)
+        return
+      }
+
       const { files, errors } = await prepareFiles(entries, {
         onProgress: (progress) => setImportProgress(progress),
       })
@@ -1268,6 +1409,7 @@ export default function App() {
       setGeojsonCache({})
 
       setDataset(nextDataset)
+      setWsiCase(null)
       setSelectedGroupId(preferredGroup?.id || null)
       setAnnotationOffsets({})
       setImageOffsets({})
@@ -1384,6 +1526,21 @@ export default function App() {
         const droppedEntries = await collectDroppedEntries(event.dataTransfer)
         if (!droppedEntries.length) {
           throw new Error('没有找到可读取的 TIFF / GeoJSON 文件')
+        }
+
+        const wsiManifest = droppedEntries.find(
+          (entry) =>
+            entry.file?.name?.toLowerCase() === 'image_view_wsi.json',
+        )
+        if (wsiManifest) {
+          const folderName = String(wsiManifest.path || '')
+            .split('/')
+            .slice(-2, -1)[0]
+          await runImport(
+            droppedEntries,
+            folderName || 'IHC_YOLO WSI',
+          )
+          return
         }
 
         const { slots, unclassified } = splitEntriesByRole(droppedEntries)
@@ -1520,6 +1677,7 @@ export default function App() {
     setImageCache({})
     setGeojsonCache({})
     setDataset(demo)
+    setWsiCase(null)
     setSelectedGroupId(demo.groups[0]?.id || null)
     setAnnotationOffsets({})
     setImageOffsets({})
@@ -1562,7 +1720,7 @@ export default function App() {
         multiple
         webkitdirectory=""
         directory=""
-         accept=".tif,.tiff,.png,.geojson,.json"
+        accept=".tif,.tiff,.png,.geojson,.json,.bin"
         onChange={handleFolderSelection}
         className="hidden"
         aria-hidden="true"
@@ -1585,6 +1743,7 @@ export default function App() {
         onCycleTopBar={handleCycleTopBar}
         dataset={dataset}
         selectedGroup={selectedGroup}
+        wsiMode={Boolean(wsiCase)}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -1616,6 +1775,11 @@ export default function App() {
 
         <main className="flex min-w-0 flex-1 flex-col bg-[#1e1e1e]">
           {selectedGroup ? (
+            wsiCase ? (
+              <div className="grid min-h-0 flex-1 gap-3 p-3">
+                <YoloWsiViewer caseData={wsiCase} fitNonce={fitNonce} />
+              </div>
+            ) : (
             <>
               <CaseStrip
                 selectedGroup={selectedGroup}
@@ -1684,6 +1848,10 @@ export default function App() {
                       onClearMask={handleClearMask}
                       canExportMask={canExportMask}
                       onExportMask={handleExportMask}
+                      canExportTrainingMask={canExportMask}
+                      onExportTrainingMask={handleExportTrainingMask}
+                      maskLabel={maskLabel}
+                      onSelectMaskLabel={handleSelectMaskLabel}
                       onClose={handleToggleMaskMode}
                     />
                   ) : null
@@ -1824,6 +1992,7 @@ export default function App() {
                 </div>
               )}
             </>
+            )
           ) : (
             <WorkspaceEmpty
               hasFiles={hasFiles}
@@ -1833,7 +2002,7 @@ export default function App() {
           )}
         </main>
 
-        {selectedGroup && (
+        {selectedGroup && !wsiCase && (
           <StatsPanel
             groupLabel={selectedGroup?.label}
             stats={gradeStats}
@@ -1856,7 +2025,7 @@ export default function App() {
               <UploadCloud className="h-7 w-7" strokeWidth={1.5} />
             </div>
             <h2 className="mt-4 text-[15px] font-medium text-[#e6eef8]">
-              松开以导入 HE / IHC 数据
+              松开以导入 HE / IHC 数据或 IHC_YOLO WSI
             </h2>
             <p className="mt-2 text-[10px] leading-5 text-[#8e9cad]">
               支持四个文件夹、四个单文件，或包含 he / ihc / *_geo 子目录的上级目录。

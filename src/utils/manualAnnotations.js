@@ -1,9 +1,10 @@
-import { createRegionId, subtractGeometry, unionGeometries } from './annotations'
+import { createRegionId, subtractGeometry, unionGeometries } from './annotations.js'
 
 export const EMPTY_GROUP_ANNOTATIONS = Object.freeze({
   region: null,
   grades: {},
   maskOps: [],
+  maskLabel: 'other',
 })
 
 const HISTORY_LIMIT = 40
@@ -19,6 +20,7 @@ function cloneGroup(group) {
     region: cloneValue(group.region || null),
     grades: { ...(group.grades || {}) },
     maskOps: cloneValue(Array.isArray(group.maskOps) ? group.maskOps : []),
+    maskLabel: group.maskLabel || 'other',
   }
 }
 
@@ -31,17 +33,32 @@ function normalizeHydratePayload(payload) {
   if (!payload) return null
   const maskOps = Array.isArray(payload.maskOps) ? payload.maskOps : []
   if (payload.region) {
-    return { region: payload.region, grades: payload.grades || {}, maskOps }
+    return {
+      region: payload.region,
+      grades: payload.grades || {},
+      maskOps,
+      maskLabel: payload.maskLabel || 'other',
+    }
   }
   const legacy = Array.isArray(payload.regions) ? payload.regions : []
   if (!legacy.length) {
-    return { region: null, grades: payload.grades || {}, maskOps }
+    return {
+      region: null,
+      grades: payload.grades || {},
+      maskOps,
+      maskLabel: payload.maskLabel || 'other',
+    }
   }
   let region = null
   legacy.forEach((regionlike) => {
     region = unionGeometries(region, regionlike?.geometry || regionlike)
   })
-  return { region, grades: payload.grades || {}, maskOps }
+  return {
+    region,
+    grades: payload.grades || {},
+    maskOps,
+    maskLabel: payload.maskLabel || 'other',
+  }
 }
 
 function pushHistory(state, groupId) {
@@ -141,6 +158,22 @@ export function manualAnnotationsReducer(state, action) {
       }
     }
 
+    case 'mask-label': {
+      const { groupId, label } = action
+      if (!groupId || !['other', 'dcis', 'invasive'].includes(label)) return state
+      const current = ensureGroup(state, groupId)
+      if (current.maskLabel === label) return state
+      const history = pushHistory(state, groupId)
+      return {
+        ...state,
+        byGroup: {
+          ...state.byGroup,
+          [groupId]: { ...current, maskLabel: label },
+        },
+        history,
+      }
+    }
+
     case 'grade-start': {
       const { groupId } = action
       if (!groupId) return state
@@ -220,7 +253,8 @@ export function manualAnnotationsReducer(state, action) {
       if (
         !current.region &&
         !Object.keys(current.grades).length &&
-        !(current.maskOps || []).length
+        !(current.maskOps || []).length &&
+        (current.maskLabel || 'other') === 'other'
       ) {
         return state
       }
@@ -229,7 +263,12 @@ export function manualAnnotationsReducer(state, action) {
         ...state,
         byGroup: {
           ...state.byGroup,
-          [groupId]: { region: null, grades: {}, maskOps: [] },
+          [groupId]: {
+            region: null,
+            grades: {},
+            maskOps: [],
+            maskLabel: 'other',
+          },
         },
         history,
       }

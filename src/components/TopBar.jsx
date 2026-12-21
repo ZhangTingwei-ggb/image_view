@@ -71,12 +71,15 @@ export default function TopBar({
   onCycleTopBar = () => {},
   dataset = null,
   selectedGroup = null,
+  wsiMode = false,
 }) {
   const compact = topBarState === 'compact'
   const exportTitle = canExport
     ? `下载当前 IHC 配准后的 GeoJSON${exportFileName ? `：${exportFileName}` : ''}`
     : '当前病例没有可导出的 IHC GeoJSON 标注'
-  const groupComplete = Boolean(selectedGroup?.he && selectedGroup?.ihc)
+  const groupComplete = Boolean(
+    selectedGroup?.wsi || (selectedGroup?.he && selectedGroup?.ihc),
+  )
   const annotationCount = [selectedGroup?.heGeojson, selectedGroup?.ihcGeojson].filter(Boolean).length
 
   return (
@@ -113,7 +116,7 @@ export default function TopBar({
 
       <div className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 2xl:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className={`${wsiMode ? 'hidden' : 'flex'} items-center gap-2`}>
             {!compact && (
               <span className="hidden text-[10px] uppercase tracking-[0.12em] text-[#717985] xl:inline">
                 视图布局
@@ -248,7 +251,7 @@ export default function TopBar({
             </div>
           </div>
 
-          {viewLayout === 'split' && (
+          {!wsiMode && viewLayout === 'split' && (
             <>
               <span className="hidden h-4 w-px bg-[#3b3e45] xl:block" />
 
@@ -317,14 +320,18 @@ export default function TopBar({
                       : 'border-[#655033]/70 bg-[#352b1d]/55 text-[#cda66d]'
                   }`}
                   title={
-                    groupComplete
-                      ? 'HE / IHC 已成对匹配'
-                      : !selectedGroup?.he
-                        ? '当前切片组缺少 HE 切片'
-                        : '当前切片组缺少 IHC 切片'
+                    selectedGroup?.wsi
+                      ? 'IHC_YOLO WSI'
+                      : groupComplete
+                        ? 'HE / IHC 已成对匹配'
+                        : !selectedGroup?.he
+                          ? '当前切片组缺少 HE 切片'
+                          : '当前切片组缺少 IHC 切片'
                   }
                 >
-                  {selectedGroup.isManual ? (
+                  {selectedGroup.wsi ? (
+                    'WSI'
+                  ) : selectedGroup.isManual ? (
                     '手动'
                   ) : groupComplete ? (
                     '配对'
@@ -363,21 +370,23 @@ export default function TopBar({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onExport}
-            disabled={!canExport}
-            title={exportTitle}
-            aria-label="导出配准后的 GeoJSON"
-            className={`flex h-9 items-center gap-2 rounded-lg border px-2.5 text-[12px] font-medium transition-all sm:px-3 ${
-              canExport
-                ? 'border-[#6b95ff]/30 bg-[#4f7df3] text-white shadow-[0_4px_16px_rgba(56,100,220,0.24)] hover:border-[#89abff]/50 hover:bg-[#5d89f7]'
-                : 'cursor-not-allowed border-[#42464e] bg-[#303237] text-[#707680]'
-            }`}
-          >
-            <Download className="h-4 w-4" strokeWidth={1.8} />
-            {!compact && <span className="hidden sm:inline">导出 GeoJSON</span>}
-          </button>
+          {!wsiMode && (
+            <button
+              type="button"
+              onClick={onExport}
+              disabled={!canExport}
+              title={exportTitle}
+              aria-label="导出配准后的 GeoJSON"
+              className={`flex h-9 items-center gap-2 rounded-lg border px-2.5 text-[12px] font-medium transition-all sm:px-3 ${
+                canExport
+                  ? 'border-[#6b95ff]/30 bg-[#4f7df3] text-white shadow-[0_4px_16px_rgba(56,100,220,0.24)] hover:border-[#89abff]/50 hover:bg-[#5d89f7]'
+                  : 'cursor-not-allowed border-[#42464e] bg-[#303237] text-[#707680]'
+              }`}
+            >
+              <Download className="h-4 w-4" strokeWidth={1.8} />
+              {!compact && <span className="hidden sm:inline">导出 GeoJSON</span>}
+            </button>
+          )}
 
           <button
             type="button"

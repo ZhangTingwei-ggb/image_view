@@ -53,6 +53,7 @@ function RoleBadge({ role, compact = false }) {
 }
 
 function rolePresent(group, role) {
+  if (group.wsi) return role === FILE_ROLE.IHC || role === FILE_ROLE.GEOJSON
   if (role === FILE_ROLE.HE) return Boolean(group.he)
   if (role === FILE_ROLE.IHC) return Boolean(group.ihc)
   if (role === FILE_ROLE.GEOJSON) return Boolean(group.geojson)
@@ -98,7 +99,10 @@ function GroupRow({
   onToggle,
   searchActive,
 }) {
-  const isComplete = Boolean(group.he && group.ihc)
+  const isComplete = Boolean(group.wsi || (group.he && group.ihc))
+  const visibleRoles = group.wsi
+    ? [FILE_ROLE.IHC, FILE_ROLE.GEOJSON]
+    : [FILE_ROLE.HE, FILE_ROLE.IHC, FILE_ROLE.GEOJSON]
   const showChildren = searchActive || expanded
 
   return (
@@ -155,7 +159,7 @@ function GroupRow({
           </div>
 
           <div className="mt-1 flex items-center gap-1 pl-[20px]">
-            {[FILE_ROLE.HE, FILE_ROLE.IHC, FILE_ROLE.GEOJSON].map((role) => {
+            {visibleRoles.map((role) => {
               const active = rolePresent(group, role)
               const meta = ROLE_META[role]
               const geoCount = new Set(

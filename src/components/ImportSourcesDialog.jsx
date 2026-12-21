@@ -280,6 +280,17 @@ export default function ImportSourcesDialog({
     setDropNotice('')
     try {
       const entries = await collectDroppedEntries(event.dataTransfer)
+      const wsiManifest = entries.find(
+        (entry) =>
+          entry.file?.name?.toLowerCase() === 'image_view_wsi.json',
+      )
+      if (wsiManifest) {
+        const folderName = String(wsiManifest.path || '')
+          .split('/')
+          .slice(-2, -1)[0]
+        onImport(entries, folderName || 'IHC_YOLO WSI')
+        return
+      }
       const { slots, unclassified } = splitEntriesByRole(entries)
       const assigned = SLOTS.reduce(
         (sum, slot) => sum + (slots[slot.key]?.length || 0),
@@ -365,7 +376,7 @@ export default function ImportSourcesDialog({
                 导入 HE / IHC 切片
               </h2>
               <p className="mt-1 text-[10px] leading-4 text-[#8993a1]">
-                选择 HE / IHC / 标注 / mask 目录或单文件，也可以直接拖入。目录模式自动按文件名配对，单文件模式作为一组手动配对。
+                选择 HE / IHC / 标注 / Mask 目录或单文件，也可以直接拖入；也支持新版 IHC_YOLO WSI 推理输出目录。
               </p>
             </div>
           </div>
