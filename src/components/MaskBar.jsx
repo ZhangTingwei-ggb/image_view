@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   Lasso,
+  Loader2,
   MousePointer2,
   Paintbrush,
   Redo2,
@@ -11,6 +12,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
+import { MASK_LABELS } from '../utils/maskEditing'
 
 const TOOLS = [
   {
@@ -39,12 +41,6 @@ const TOOLS = [
   },
 ]
 
-const MASK_LABELS = [
-  { key: 'dcis', label: '导管原位癌', shortcut: '1', color: '#f0a34a' },
-  { key: 'invasive', label: '浸润性癌', shortcut: '2', color: '#ed6a79' },
-  { key: 'other', label: '其他', shortcut: '3', color: '#8292a8' },
-]
-
 function sliderBackground(value, min, max, color) {
   const percent = ((value - min) / (max - min)) * 100
   return `linear-gradient(to right, ${color} 0%, ${color} ${percent}%, rgba(255,255,255,0.12) ${percent}%, rgba(255,255,255,0.12) 100%)`
@@ -69,6 +65,10 @@ export default function MaskBar({
   onExportMask,
   canExportTrainingMask,
   onExportTrainingMask,
+  batchMaskCount = 0,
+  batchExporting = false,
+  batchExportProgress = null,
+  onExportAllMasks,
   maskLabel = 'other',
   onSelectMaskLabel,
   onClose,
@@ -131,11 +131,63 @@ export default function MaskBar({
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{ backgroundColor: item.color }}
               />
-              <span>{item.label}</span>
+              <span>{item.label.replace(/区域$/, '')}</span>
               <span className="font-mono text-[8px] opacity-60">{item.shortcut}</span>
             </button>
           )
         })}
+      </div>
+
+      <div
+        role="group"
+        aria-label="导出 Mask"
+        className="flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[#3d4652] bg-[#2b2e33] p-0.5"
+      >
+        <button
+          type="button"
+          onClick={onExportMask}
+          disabled={!canExportMask}
+          title="导出当前切片涂改后的二值 Mask（肿瘤 255 / 背景 0）"
+          aria-label="导出当前 Mask"
+          className="flex h-7 items-center gap-1 rounded px-1.5 text-[9px] text-[#b9cde7] transition-colors hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span>导出 Mask</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportTrainingMask}
+          disabled={!canExportTrainingMask}
+          title="导出当前类别 PNG：背景 0，导管原位癌 1，浸润性癌 2，其他 3"
+          aria-label="导出当前类别 Mask"
+          className="flex h-7 items-center gap-1 rounded px-1.5 text-[9px] text-[#b7e3c5] transition-colors hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span>类别 PNG</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExportAllMasks}
+          disabled={!batchMaskCount || batchExporting}
+          title={
+            batchExporting
+              ? `正在导出 Mask：${batchExportProgress?.completed || 0} / ${batchExportProgress?.total || batchMaskCount}`
+              : `批量导出当前数据集全部 ${batchMaskCount} 张 Mask 为 ZIP`
+          }
+          aria-label={`批量导出全部 Mask，共 ${batchMaskCount} 张`}
+          className="flex h-7 items-center gap-1 rounded px-1.5 text-[9px] text-[#c8d8ee] transition-colors hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          {batchExporting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+          ) : (
+            <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+          )}
+          <span>
+            {batchExporting
+              ? `批量 ${batchExportProgress?.completed || 0}/${batchExportProgress?.total || batchMaskCount}`
+              : `批量导出 ${batchMaskCount}`}
+          </span>
+        </button>
       </div>
 
       <button
@@ -214,6 +266,12 @@ export default function MaskBar({
       <span className="mask-aux font-mono text-[9px] text-[#69758a]">
         涂改 {maskOpCount}
       </span>
+      <span
+        className="mask-aux whitespace-nowrap font-mono text-[8px] text-[#69758a]"
+        title="Mask 模式下按 ↑ / ↓ 切换上一组 / 下一组"
+      >
+        ↑ / ↓ 切片
+      </span>
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <button
@@ -245,26 +303,6 @@ export default function MaskBar({
         >
           <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
           <span className="mask-aux">清空涂改</span>
-        </button>
-        <button
-          type="button"
-          onClick={onExportMask}
-          disabled={!canExportMask}
-          title="导出涂改后的 Mask（灰度 PNG：肿瘤 255 / 背景 0）"
-          className="flex h-7 items-center gap-1 rounded-md border border-[#4c6280]/70 bg-[#26313d] px-1.5 text-[9.5px] text-[#c8d8ee] transition-colors hover:border-[#6d8bb0] hover:text-[#e2ecf9] disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="mask-aux">导出 Mask</span>
-        </button>
-        <button
-          type="button"
-          onClick={onExportTrainingMask}
-          disabled={!canExportTrainingMask}
-          title="导出 8 位类别 PNG：背景/其他 0，导管原位癌 1，浸润性癌 2"
-          className="flex h-7 items-center gap-1 rounded-md border border-[#52745f]/70 bg-[#23352b] px-1.5 text-[9.5px] text-[#b7e3c5] transition-colors hover:border-[#6e9b7c] hover:text-[#dcf2e2] disabled:cursor-not-allowed disabled:opacity-35"
-        >
-          <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
-          <span className="mask-aux">导出类别</span>
         </button>
         <button
           type="button"

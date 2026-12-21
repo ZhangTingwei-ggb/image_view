@@ -19,6 +19,8 @@ import {
 import { translateGeoJSON } from './geojson.js'
 import { manualAnnotationsReducer } from './manualAnnotations.js'
 import { prepareYoloWsiImport } from './yoloWsi.js'
+import { MASK_LABELS } from './maskEditing.js'
+import { buildMaskZip } from './maskDatasetExport.js'
 
 function file(id, name, role) {
   return { id, name, path: `case/${name}`, role }
@@ -168,6 +170,39 @@ test('Mask class labels are preserved through reducer history', () => {
     groupId: 'case-1',
   })
   assert.equal(redone.byGroup['case-1'].maskLabel, 'dcis')
+})
+
+test('Mask label pixel values keep background separate from all three regions', () => {
+  assert.deepEqual(
+    MASK_LABELS.map(({ key, classId }) => [key, classId]),
+    [
+      ['dcis', 1],
+      ['invasive', 2],
+      ['other', 3],
+    ],
+  )
+})
+
+test('Mask batch export writes a UTF-8 ZIP archive', async () => {
+  const archive = await buildMaskZip([
+    {
+      name: 'masks/0001_导管原位癌_class.png',
+      blob: new Blob([new Uint8Array([0, 1, 2, 3])]),
+    },
+  ])
+  const bytes = new Uint8Array(await archive.arrayBuffer())
+  const signature = (offset) =>
+    bytes[offset] |
+    (bytes[offset + 1] << 8) |
+    (bytes[offset + 2] << 16) |
+    (bytes[offset + 3] << 24)
+
+  assert.equal(archive.type, 'application/zip')
+  assert.equal(signature(0), 0x04034b50)
+  assert.equal(signature(bytes.length - 22), 0x06054b50)
+  assert.ok(
+    new TextDecoder().decode(bytes).includes('masks/0001_导管原位癌_class.png'),
+  )
 })
 
 test('IHC_YOLO WSI import resolves its streamable image and GeoJSON assets', async () => {

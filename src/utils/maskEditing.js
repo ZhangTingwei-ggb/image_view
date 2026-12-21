@@ -6,6 +6,37 @@
  * replayed identically on the HE and IHC canvases, regardless of slide size.
  */
 
+export const MASK_LABELS = Object.freeze([
+  {
+    key: 'dcis',
+    label: '导管原位癌区域',
+    shortcut: '1',
+    classId: 1,
+    color: '#f0a34a',
+    rgb: [240, 163, 74],
+  },
+  {
+    key: 'invasive',
+    label: '浸润性癌区域',
+    shortcut: '2',
+    classId: 2,
+    color: '#ef476f',
+    rgb: [239, 71, 111],
+  },
+  {
+    key: 'other',
+    label: '其他',
+    shortcut: '3',
+    classId: 3,
+    color: '#58a6d8',
+    rgb: [88, 166, 216],
+  },
+])
+
+export function getMaskLabelMeta(label = 'other') {
+  return MASK_LABELS.find((item) => item.key === label) || MASK_LABELS[2]
+}
+
 function loadImageSource(url) {
   if (typeof createImageBitmap === 'function') {
     return fetch(url)
@@ -110,17 +141,18 @@ export function applyMaskOperations(surface, operations = []) {
 }
 
 /** Tinted RGBA preview (red tumor on transparent background) for display. */
-export async function makeTintedMaskUrl(surface) {
+export async function makeTintedMaskUrl(surface, label = 'other') {
   const canvas = document.createElement('canvas')
   canvas.width = surface.width
   canvas.height = surface.height
   const context = canvas.getContext('2d')
   const pixels = surface.context.getImageData(0, 0, surface.width, surface.height)
+  const [red, green, blue] = getMaskLabelMeta(label).rgb
   for (let index = 0; index < pixels.data.length; index += 4) {
     if (pixels.data[index + 3] > 127) {
-      pixels.data[index] = 255
-      pixels.data[index + 1] = 77
-      pixels.data[index + 2] = 109
+      pixels.data[index] = red
+      pixels.data[index + 1] = green
+      pixels.data[index + 2] = blue
       pixels.data[index + 3] = 255
     } else {
       pixels.data[index + 3] = 0
@@ -159,8 +191,7 @@ export async function makeBinaryMaskPng(surface) {
  * Background and "other" are 0, DCIS is 1, and invasive carcinoma is 2.
  */
 export async function makeClassMaskPng(surface, label = 'other') {
-  const classValue =
-    label === 'dcis' ? 1 : label === 'invasive' ? 2 : 0
+  const classValue = getMaskLabelMeta(label).classId
   const canvas = document.createElement('canvas')
   canvas.width = surface.width
   canvas.height = surface.height
@@ -189,4 +220,16 @@ export function downloadPngBlob(blob, fileName) {
   anchor.click()
   anchor.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }

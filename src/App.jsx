@@ -61,10 +61,15 @@ import {
   saveGroupAnnotation,
 } from './utils/annotationStore'
 import {
+  applyMaskOperations,
+  createBinaryMaskSurface,
+  downloadBlob,
   downloadPngBlob,
+  getMaskLabelMeta,
   makeClassMaskPng,
   makeBinaryMaskPng,
 } from './utils/maskEditing'
+import { buildMaskZip } from './utils/maskDatasetExport'
 import { useEditedMask } from './hooks/useEditedMask'
 import {
   collectDroppedEntries,
@@ -184,6 +189,7 @@ export default function App() {
   const [anchorPair, setAnchorPair] = useState(null)
   const [annotationMode, setAnnotationMode] = useState(false)
   const [maskMode, setMaskMode] = useState(false)
+  const [maskBatchExport, setMaskBatchExport] = useState(null)
   const [dabThreshold, setDabThreshold] = useState(DAB_THRESHOLD_DEFAULT)
   const [annotationTool, setAnnotationTool] = useState('pointer')
   const [maskTool, setMaskTool] = useState('pointer')
@@ -284,7 +290,15 @@ export default function App() {
 
   const maskOps = selectedAnnotations.maskOps || []
   const maskLabel = selectedAnnotations.maskLabel || 'other'
-  const editedMask = useEditedMask(resolvedMaskFile?.image, maskOps)
+  const maskGroups = useMemo(
+    () => dataset.groups.filter((group) => group.mask?.file),
+    [dataset.groups],
+  )
+  const editedMask = useEditedMask(
+    resolvedMaskFile?.image,
+    maskOps,
+    maskLabel,
+  )
   const viewMaskFile = useMemo(() => {
     if (
       !resolvedMaskFile ||
@@ -971,18 +985,11 @@ export default function App() {
       const baseName = selectedGroup.mask.name.replace(/\.[^.]+$/, '') || 'mask'
       const name = `${baseName}_class.png`
       downloadPngBlob(blob, name)
-      const classId =
-        maskLabel === 'dcis' ? 1 : maskLabel === 'invasive' ? 2 : 0
-      const className =
-        maskLabel === 'dcis'
-          ? '导管原位癌区域'
-          : maskLabel === 'invasive'
-            ? '浸润性癌区域'
-            : '其他'
+      const { classId, label: className } = getMaskLabelMeta(maskLabel)
       pushToast(
         '训练类别 Mask 已导出',
         'success',
-        `${name} · 当前 Mask 前景类别 ${classId}（${className}）；背景为 0`,
+        `${name} · 背景 0，当前类别 ${classId}（${className}）`,
       )
     } catch (error) {
       pushToast(
@@ -992,6 +999,140 @@ export default function App() {
       )
     }
   }, [editedMask.surface, maskLabel, pushToast, selectedGroup?.mask])
+
+  const handleExportAllMasks = useCallback(async () => {
+    if (!maskGroups.length) {
+      pushToast('当前数据集没有可导出的 Mask', 'warning')
+      return
+    }
+
+    setMaskBatchExport({ completed: 0, total: maskGroups.length, label: '' })
+    const zipEntries = []
+    const exportedMasks = []
+    const skippedMasks = []
+    const safeName = (value) =>
+      String(value || '')
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+        .replace(/[. ]+$/g, '')
+        .trim()
+        .slice(0, 80) || 'mask'
+
+    try {
+      for (let index = 0; index < maskGroups.length; index += 1) {
+        const group = maskGroups[index]
+        const sourceName = group.mask?.name || `mask-${index + 1}`
+        let decodedImage = null
+        let surface = null
+        try {
+          let annotations = manualState.byGroup[group.id]
+          if (!annotations) {
+            const datasetKeys = [
+              datasetStorageKey,
+              legacyDatasetStorageKey,
+            ]
+              .filter(Boolean)
+              .filter((key, keyIndex, keys) => keys.indexOf(key) === keyIndex)
+            const groupKeys = [
+              getGroupStorageKey(group),
+              getLegacyGroupStorageKey(group),
+            ]
+              .filter(Boolean)
+              .filter((key, keyIndex, keys) => keys.indexOf(key) === keyIndex)
+            for (const datasetKey of datasetKeys) {
+              for (const groupKey of groupKeys) {
+                annotations = await loadGroupAnnotation(datasetKey, groupKey)
+                if (annotations) break
+              }
+              if (annotations) break
+            }
+          }
+
+          decodedImage = await decodeMaskFile(group.mask.file)
+          surface = await createBinaryMaskSurface(decodedImage.url)
+          applyMaskOperations(surface, annotations?.maskOps || [])
+          const label = annotations?.maskLabel || 'other'
+          const metadata = getMaskLabelMeta(label)
+          const caseName = safeName(group.label || group.fullLabel)
+          const maskName = safeName(sourceName.replace(/\.[^.]+$/, ''))
+          const fileName = `masks/${String(index + 1).padStart(4, '0')}_${caseName}__${maskName}_class.png`
+          const blob = await makeClassMaskPng(surface, label)
+          zipEntries.push({ name: fileName, blob })
+          exportedMasks.push({
+            group: group.fullLabel || group.label,
+            source: group.mask.path || sourceName,
+            file: fileName,
+            class_id: metadata.classId,
+            class_name: metadata.label,
+            width: surface.width,
+            height: surface.height,
+          })
+        } catch (error) {
+          skippedMasks.push({
+            group: group.fullLabel || group.label,
+            source: group.mask?.path || sourceName,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          if (decodedImage?.url) URL.revokeObjectURL(decodedImage.url)
+          if (surface?.canvas) {
+            surface.canvas.width = 0
+            surface.canvas.height = 0
+          }
+        }
+        setMaskBatchExport({
+          completed: index + 1,
+          total: maskGroups.length,
+          label: group.label || sourceName,
+        })
+      }
+
+      if (!exportedMasks.length) {
+        throw new Error('所有 Mask 均无法读取，未生成导出文件')
+      }
+
+      const manifest = {
+        format: 'pathoalign-mask-segmentation',
+        version: 1,
+        dataset: dataset.name,
+        pixel_encoding: {
+          background: 0,
+          ductal_carcinoma_in_situ: 1,
+          invasive_carcinoma: 2,
+          other: 3,
+        },
+        masks: exportedMasks,
+        skipped: skippedMasks,
+      }
+      zipEntries.unshift({
+        name: 'labels.json',
+        blob: new Blob([JSON.stringify(manifest, null, 2)], {
+          type: 'application/json;charset=utf-8',
+        }),
+      })
+      const archive = await buildMaskZip(zipEntries)
+      downloadBlob(archive, `${safeName(dataset.name)}_masks_training.zip`)
+      pushToast(
+        'Mask 批量导出完成',
+        skippedMasks.length ? 'warning' : 'success',
+        `ZIP 内成功 ${exportedMasks.length} 张，跳过 ${skippedMasks.length} 张；labels.json 记录类别编码和文件对应关系`,
+      )
+    } catch (error) {
+      pushToast(
+        'Mask 批量导出失败',
+        'error',
+        error instanceof Error ? error.message : String(error),
+      )
+    } finally {
+      setMaskBatchExport(null)
+    }
+  }, [
+    dataset.name,
+    datasetStorageKey,
+    legacyDatasetStorageKey,
+    manualState.byGroup,
+    maskGroups,
+    pushToast,
+  ])
 
   const annotationEditing = useMemo(
     () => ({
@@ -1078,6 +1219,20 @@ export default function App() {
           setMaskMode(false)
           return
         }
+        if (
+          !modifier &&
+          !event.altKey &&
+          (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+        ) {
+          event.preventDefault()
+          const currentIndex = dataset.groups.findIndex(
+            (group) => group.id === selectedGroupId,
+          )
+          const direction = event.key === 'ArrowUp' ? -1 : 1
+          const nextGroup = dataset.groups[currentIndex + direction]
+          if (nextGroup) handleSelectGroup(nextGroup.id)
+          return
+        }
         if (!modifier && !event.altKey) {
           const toolKey = { l: 'lasso', b: 'brush', e: 'eraser' }[
             event.key.toLowerCase()
@@ -1095,7 +1250,7 @@ export default function App() {
           )
           return
         }
-        // Mask editing owns the arrow keys; never nudge the image here.
+        // Left/right remain reserved while editing a Mask.
         if (arrowVectors[event.key]) {
           event.preventDefault()
           return
@@ -1162,8 +1317,10 @@ export default function App() {
     cancelAnchor,
     currentGeojsonData,
     dabAvailable,
+    dataset.groups,
     effectiveAlignTarget,
     handleRedoAnnotations,
+    handleSelectGroup,
     handleSelectGrade,
     handleSelectMaskTool,
     handleSelectMaskLabel,
@@ -1172,6 +1329,7 @@ export default function App() {
     maskMode,
     nudgeOffset,
     registrationOpen,
+    selectedGroupId,
     selectedGroup?.ihc,
   ])
 
@@ -1850,6 +2008,10 @@ export default function App() {
                       onExportMask={handleExportMask}
                       canExportTrainingMask={canExportMask}
                       onExportTrainingMask={handleExportTrainingMask}
+                      batchMaskCount={maskGroups.length}
+                      batchExporting={Boolean(maskBatchExport)}
+                      batchExportProgress={maskBatchExport}
+                      onExportAllMasks={handleExportAllMasks}
                       maskLabel={maskLabel}
                       onSelectMaskLabel={handleSelectMaskLabel}
                       onClose={handleToggleMaskMode}

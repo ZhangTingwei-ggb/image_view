@@ -10,7 +10,7 @@ import {
  * Returns a tinted preview URL for the viewers and the binary surface used
  * for PNG export. Operations are replayed whenever undo/redo changes them.
  */
-export function useEditedMask(image, operations) {
+export function useEditedMask(image, operations, maskLabel = 'other') {
   const [preview, setPreview] = useState(null)
   const [surface, setSurface] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -43,7 +43,7 @@ export function useEditedMask(image, operations) {
     createBinaryMaskSurface(url)
       .then(async (nextSurface) => {
         applyMaskOperations(nextSurface, operations)
-        const tintedUrl = await makeTintedMaskUrl(nextSurface)
+        const tintedUrl = await makeTintedMaskUrl(nextSurface, maskLabel)
         if (cancelled) {
           URL.revokeObjectURL(tintedUrl)
           return
@@ -65,7 +65,7 @@ export function useEditedMask(image, operations) {
     return () => {
       cancelled = true
     }
-  }, [image?.url, operations])
+  }, [image?.url, maskLabel, operations])
 
   return { preview, surface, loading, sourceUrl }
 }
