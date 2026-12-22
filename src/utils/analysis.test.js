@@ -40,6 +40,25 @@ test('assigned raster masks do not remain in the unmatched file list', () => {
   assert.deepEqual(result.unmatched, [])
 })
 
+test('each slice in a multi-patch case receives its own mask regardless of input order', () => {
+  const result = groupFiles([
+    file('he-10', 'sample_he_tile_cx10_cy20.tif', FILE_ROLE.HE),
+    file('he-30', 'sample_he_tile_cx30_cy20.tif', FILE_ROLE.HE),
+    file('ihc-30', 'sample_ihc_tile_cx30_cy20.tif', FILE_ROLE.IHC),
+    file('ihc-10', 'sample_ihc_tile_cx10_cy20.tif', FILE_ROLE.IHC),
+    file('mask-30', 'sample_he_tile_cx30_cy20_mask.png', FILE_ROLE.MASK),
+    file('mask-10', 'sample_he_tile_cx10_cy20_mask.png', FILE_ROLE.MASK),
+  ])
+
+  assert.deepEqual(
+    result.groups.map(({ he, ihc, mask }) => [he.id, ihc.id, mask.id]),
+    [
+      ['he-10', 'ihc-10', 'mask-10'],
+      ['he-30', 'ihc-30', 'mask-30'],
+    ],
+  )
+})
+
 test('unsupported or unassigned masks remain visible as unmatched', () => {
   const result = groupFiles([
     file('he', 'case_he_tile_cx10_cy20.tif', FILE_ROLE.HE),
@@ -172,13 +191,13 @@ test('Mask class labels are preserved through reducer history', () => {
   assert.equal(redone.byGroup['case-1'].maskLabel, 'dcis')
 })
 
-test('Mask label pixel values keep background separate from all three regions', () => {
+test('Mask shortcuts 1/2/3 select training values 1/2/0', () => {
   assert.deepEqual(
-    MASK_LABELS.map(({ key, classId }) => [key, classId]),
+    MASK_LABELS.map(({ shortcut, key, classId }) => [shortcut, key, classId]),
     [
-      ['dcis', 1],
-      ['invasive', 2],
-      ['other', 3],
+      ['1', 'dcis', 1],
+      ['2', 'invasive', 2],
+      ['3', 'other', 0],
     ],
   )
 })
@@ -186,7 +205,7 @@ test('Mask label pixel values keep background separate from all three regions', 
 test('Mask batch export writes a UTF-8 ZIP archive', async () => {
   const archive = await buildMaskZip([
     {
-      name: 'masks/0001_导管原位癌_class.png',
+      name: 'mask/0001_导管原位癌_class.png',
       blob: new Blob([new Uint8Array([0, 1, 2, 3])]),
     },
   ])
@@ -201,7 +220,7 @@ test('Mask batch export writes a UTF-8 ZIP archive', async () => {
   assert.equal(signature(0), 0x04034b50)
   assert.equal(signature(bytes.length - 22), 0x06054b50)
   assert.ok(
-    new TextDecoder().decode(bytes).includes('masks/0001_导管原位癌_class.png'),
+    new TextDecoder().decode(bytes).includes('mask/0001_导管原位癌_class.png'),
   )
 })
 

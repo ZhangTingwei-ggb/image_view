@@ -22,10 +22,18 @@ function writeUint32(view, offset, value) {
 }
 
 async function getCrc32(blob) {
-  const bytes = new Uint8Array(await blob.arrayBuffer())
   let remainder = 0xffffffff
-  for (const byte of bytes) {
-    remainder = CRC32_TABLE[(remainder ^ byte) & 0xff] ^ (remainder >>> 8)
+  const reader = blob.stream().getReader()
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      for (const byte of value) {
+        remainder = CRC32_TABLE[(remainder ^ byte) & 0xff] ^ (remainder >>> 8)
+      }
+    }
+  } finally {
+    reader.releaseLock()
   }
   return (remainder ^ 0xffffffff) >>> 0
 }

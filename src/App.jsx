@@ -11,7 +11,8 @@ import {
 import { UploadCloud } from 'lucide-react'
 import TopBar from './components/TopBar'
 import Sidebar from './components/Sidebar'
-import CaseStrip from './components/CaseStrip'
+import Toolbar from './components/Toolbar'
+import RegistrationBar from './components/RegistrationBar'
 import StatsPanel from './components/StatsPanel'
 import SliceViewer from './components/SliceViewer'
 import OverlayViewer from './components/OverlayViewer'
@@ -66,8 +67,8 @@ import {
   downloadBlob,
   downloadPngBlob,
   getMaskLabelMeta,
+  MASK_LABELS,
   makeClassMaskPng,
-  makeBinaryMaskPng,
 } from './utils/maskEditing'
 import { buildMaskZip } from './utils/maskDatasetExport'
 import { useEditedMask } from './hooks/useEditedMask'
@@ -78,7 +79,6 @@ import {
 import { prepareYoloWsiImport } from './utils/yoloWsi'
 
 const EMPTY_OFFSET = Object.freeze({ x: 0, y: 0 })
-const NOOP = () => {}
 const HelpDialog = lazy(() => import('./components/HelpDialog'))
 const ImportSourcesDialog = lazy(() => import('./components/ImportSourcesDialog'))
 
@@ -112,10 +112,6 @@ function isEditableTarget(target) {
   if (target.isContentEditable) return true
   const tagName = target.tagName
   return tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT'
-}
-
-function formatSigned(value) {
-  return `${value >= 0 ? '+' : ''}${value}`
 }
 
 function resolveImageFile(file, cache) {
@@ -170,9 +166,12 @@ export default function App() {
   const [dragActive, setDragActive] = useState(false)
   const [toasts, setToasts] = useState([])
   const [viewLayout, setViewLayout] = useState('split')
-  const [topBarState, setTopBarState] = useState('compact')
+  const [topBarState, setTopBarState] = useState('full')
   const [sidebarState, setSidebarState] = useState('compact')
-  const [registrationOpen, setRegistrationOpen] = useState(false)
+  const [activeMode, setActiveMode] = useState(null)
+  const registrationOpen = activeMode === 'registration'
+  const annotationMode = activeMode === 'annotation'
+  const maskMode = activeMode === 'mask'
   const [statsOpen, setStatsOpen] = useState(false)
   const handleCycleTopBar = useCallback(() => {
     setTopBarState((value) => (value === 'full' ? 'compact' : 'full'))
@@ -187,8 +186,6 @@ export default function App() {
   const [maskOpacity, setMaskOpacity] = useState(0.45)
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
-  const [annotationMode, setAnnotationMode] = useState(false)
-  const [maskMode, setMaskMode] = useState(false)
   const [maskBatchExport, setMaskBatchExport] = useState(null)
   const [dabThreshold, setDabThreshold] = useState(DAB_THRESHOLD_DEFAULT)
   const [annotationTool, setAnnotationTool] = useState('pointer')
@@ -270,7 +267,7 @@ export default function App() {
   const annotationLoading = Boolean(resolvedIhcAnnotationFile?.loading)
   const annotationError = resolvedIhcAnnotationFile?.error || null
   const effectiveAlignTarget =
-    alignTarget === 'annotation' && ihcAnnotationDescriptor
+    (alignTarget === 'annotation' || !selectedGroup?.ihc) && ihcAnnotationDescriptor
       ? 'annotation'
       : 'image'
   const activeOffset =
@@ -288,43 +285,18 @@ export default function App() {
   const manualGrades = selectedAnnotations.grades
   const gradedCount = Object.keys(manualGrades).length
 
-  const maskOps = selectedAnnotations.maskOps || []
+  const maskOps = selectedAnnotations.maskOps
   const maskLabel = selectedAnnotations.maskLabel || 'other'
   const maskGroups = useMemo(
     () => dataset.groups.filter((group) => group.mask?.file),
     [dataset.groups],
   )
-  const editedMask = useEditedMask(
-    resolvedMaskFile?.image,
-    maskOps,
-    maskLabel,
+  const editedMask = useEditedMask(resolvedMaskFile?.image, maskOps, maskLabel)
+  const viewMaskFile = useMemo(
+    () => (editedMask.preview ? { ...resolvedMaskFile, image: editedMask.preview } : null),
+    [resolvedMaskFile, editedMask.preview],
   )
-  const viewMaskFile = useMemo(() => {
-    if (
-      !resolvedMaskFile ||
-      !editedMask.preview ||
-      editedMask.sourceUrl !== resolvedMaskFile.image?.url
-    ) {
-      return resolvedMaskFile
-    }
-    return {
-      ...resolvedMaskFile,
-      image: {
-        ...resolvedMaskFile.image,
-        url: editedMask.preview.url,
-        width: editedMask.preview.width,
-        height: editedMask.preview.height,
-      },
-    }
-  }, [resolvedMaskFile, editedMask.preview])
-  const maskEditAvailable = Boolean(
-    selectedGroup?.mask &&
-      resolvedMaskFile?.image?.url &&
-      editedMask.surface &&
-      editedMask.sourceUrl === resolvedMaskFile.image.url &&
-      !editedMask.loading,
-  )
-  const canExportMask = maskEditAvailable
+  const maskEditAvailable = Boolean(viewMaskFile)
 
   const ihcFeatures = currentGeojsonData?.features || null
   const ihcFeatureKeys = useMemo(
@@ -682,19 +654,17 @@ export default function App() {
 
   const handleSelectGroup = useCallback(
     (id) => {
+      setSidebarOpen(false)
       if (id === selectedGroupId) return
       const nextGroup = dataset.groups.find((group) => group.id === id)
       if (!nextGroup) return
       const keepMaskMode = maskMode && Boolean(nextGroup.mask)
       setAnchorMode(false)
       setAnchorPair(null)
-      setRegistrationOpen(false)
-      setAnnotationMode(false)
       setStatsOpen(false)
-      setMaskMode(keepMaskMode)
+      setActiveMode(keepMaskMode ? 'mask' : null)
       setMaskVisible(keepMaskMode)
       setSelectedGroupId(id)
-      setSidebarOpen(false)
       setFitNonce((value) => value + 1)
     },
     [dataset.groups, maskMode, selectedGroupId],
@@ -708,6 +678,8 @@ export default function App() {
   const handleChangeViewLayout = useCallback((next) => {
     if (!['split', 'overlay', 'ihc-focus', 'he-focus'].includes(next)) return
     setViewLayout(next)
+    // The blended canvas displays Mask previews, but does not accept strokes.
+    if (next === 'overlay') setMaskTool('pointer')
     // Anchors only make sense between two separate maps.
     setAnchorMode(false)
     setAnchorPair(null)
@@ -741,8 +713,6 @@ export default function App() {
   }, [])
 
   const handleToggleAnchorMode = useCallback(() => {
-    setAnnotationMode(false)
-    setMaskMode(false)
     setStatsOpen(false)
     setAnnotationTool('pointer')
     setAnchorMode((current) => !current)
@@ -772,21 +742,6 @@ export default function App() {
     setAnchorPair(null)
   }, [])
 
-  const handleToggleRegistration = useCallback(() => {
-    setRegistrationOpen((current) => {
-      if (current) {
-        setAnchorMode(false)
-        setAnchorPair(null)
-      } else {
-        // Only one panel can be expanded at a time.
-        setAnnotationMode(false)
-        setMaskMode(false)
-        setStatsOpen(false)
-      }
-      return !current
-    })
-  }, [])
-
   const finishAnchor = useCallback(() => {
     if (!anchorPair || !selectedGroupId) {
       cancelAnchor()
@@ -801,11 +756,7 @@ export default function App() {
     setAlignTarget('annotation')
     setAnchorMode(false)
     setAnchorPair(null)
-    pushToast(
-      '锚点配准完成',
-      'success',
-      `IHC 标测已按锚点平移 X ${formatSigned(dx)} / Y ${formatSigned(dy)} px`,
-    )
+    pushToast('锚点配准完成', 'success', '已将偏移应用到 IHC 标测。')
   }, [anchorPair, cancelAnchor, pushToast, selectedGroupId])
 
   const handleResetOffset = useCallback(() => {
@@ -818,44 +769,21 @@ export default function App() {
     }))
   }, [effectiveAlignTarget, selectedGroupId])
 
-  const handleToggleAnnotationMode = useCallback(() => {
-    const next = !annotationMode
-    setAnnotationMode(next)
-    if (next) {
-      // Only one panel can be expanded at a time.
-      setRegistrationOpen(false)
-      setMaskMode(false)
+  const handleToggleMode = useCallback((mode) => {
+    const next = activeMode === mode ? null : mode
+    setActiveMode(next)
+    setStatsOpen(next === 'annotation')
+    cancelAnchor()
+    if (next === 'annotation') {
       setAnnotationTool('pointer')
-      setAnchorMode(false)
-      setAnchorPair(null)
-      // Entering annotation mode reveals the grade colors (DAB-negative nuclei
-      // turn blue) and the cell statistics panel immediately. Mask display is
-      // left untouched: it stays off until the user opens the Mask panel.
       setShowGrades(true)
-      setStatsOpen(true)
-    } else {
-      setStatsOpen(false)
+    } else if (next === 'mask') {
+      setMaskVisible(true)
+      setMaskTool('pointer')
+      // Mask strokes need a real side, not the blended overlay.
+      if (viewLayout === 'overlay') handleChangeViewLayout('split')
     }
-  }, [annotationMode])
-
-  const handleToggleMaskMode = useCallback(() => {
-    const next = !maskMode
-    setMaskMode(next)
-    if (!next) return
-    // Only one panel can be expanded at a time.
-    setRegistrationOpen(false)
-    setAnnotationMode(false)
-    setStatsOpen(false)
-    setAnchorMode(false)
-    setAnchorPair(null)
-    setMaskVisible(true)
-    setMaskTool('pointer')
-    // The overlay pane is a blended single map; mask strokes need a real side.
-    if (viewLayout === 'overlay') {
-      setViewLayout('split')
-      setFitNonce((value) => value + 1)
-    }
-  }, [maskMode, viewLayout])
+  }, [activeMode, cancelAnchor, handleChangeViewLayout, viewLayout])
 
   const handleDabThresholdChange = useCallback((value) => {
     setDabThreshold(clampDabThreshold(value))
@@ -875,12 +803,13 @@ export default function App() {
 
   const handleSelectMaskTool = useCallback((tool) => {
     if (!['pointer', 'lasso', 'brush', 'eraser'].includes(tool)) return
+    if (tool !== 'pointer' && viewLayout === 'overlay') handleChangeViewLayout('split')
     setMaskTool(tool)
-  }, [])
+  }, [handleChangeViewLayout, viewLayout])
 
   const handleSelectMaskLabel = useCallback(
     (label) => {
-      if (!selectedGroupId || !['other', 'dcis', 'invasive'].includes(label)) return
+      if (!selectedGroupId) return
       dispatchManual({
         type: 'mask-label',
         groupId: selectedGroupId,
@@ -951,30 +880,6 @@ export default function App() {
     [selectedGroupId],
   )
 
-  const handleExportMask = useCallback(async () => {
-    if (!editedMask.surface || !selectedGroup?.mask) {
-      pushToast('当前切片组没有可导出的 Mask', 'warning')
-      return
-    }
-    try {
-      const blob = await makeBinaryMaskPng(editedMask.surface)
-      const baseName = selectedGroup.mask.name.replace(/\.[^.]+$/, '') || 'mask'
-      const name = `${baseName}_edited.png`
-      downloadPngBlob(blob, name)
-      pushToast(
-        'Mask PNG 已导出',
-        'success',
-        `${name} · 灰度二值（肿瘤 255 / 背景 0），已包含全部涂改`,
-      )
-    } catch (error) {
-      pushToast(
-        'Mask 导出失败',
-        'error',
-        error instanceof Error ? error.message : String(error),
-      )
-    }
-  }, [editedMask.surface, selectedGroup?.mask, pushToast])
-
   const handleExportTrainingMask = useCallback(async () => {
     if (!editedMask.surface || !selectedGroup?.mask) {
       pushToast('当前切片组没有可导出的 Mask', 'warning')
@@ -989,7 +894,7 @@ export default function App() {
       pushToast(
         '训练类别 Mask 已导出',
         'success',
-        `${name} · 背景 0，当前类别 ${classId}（${className}）`,
+        `${name} · 类别 ${classId}（${className}）`,
       )
     } catch (error) {
       pushToast(
@@ -1054,13 +959,28 @@ export default function App() {
           const metadata = getMaskLabelMeta(label)
           const caseName = safeName(group.label || group.fullLabel)
           const maskName = safeName(sourceName.replace(/\.[^.]+$/, ''))
-          const fileName = `masks/${String(index + 1).padStart(4, '0')}_${caseName}__${maskName}_class.png`
+          const entryPrefix = `${String(index + 1).padStart(4, '0')}_${caseName}__${maskName}`
+          const fileName = `mask/${entryPrefix}_class.png`
           const blob = await makeClassMaskPng(surface, label)
           zipEntries.push({ name: fileName, blob })
+          const heFileName = group.he?.file
+            ? `he/${entryPrefix}__${safeName(group.he.name)}`
+            : null
+          const ihcFileName = group.ihc?.file
+            ? `ihc/${entryPrefix}__${safeName(group.ihc.name)}`
+            : null
+          if (heFileName) {
+            zipEntries.push({ name: heFileName, blob: group.he.file })
+          }
+          if (ihcFileName) {
+            zipEntries.push({ name: ihcFileName, blob: group.ihc.file })
+          }
           exportedMasks.push({
             group: group.fullLabel || group.label,
             source: group.mask.path || sourceName,
             file: fileName,
+            he_patch: heFileName,
+            ihc_patch: ihcFileName,
             class_id: metadata.classId,
             class_name: metadata.label,
             width: surface.width,
@@ -1095,10 +1015,10 @@ export default function App() {
         version: 1,
         dataset: dataset.name,
         pixel_encoding: {
-          background: 0,
+          other: 0,
           ductal_carcinoma_in_situ: 1,
           invasive_carcinoma: 2,
-          other: 3,
+          note: 'Mask 外的像素也编码为 0；不单独编码背景。',
         },
         masks: exportedMasks,
         skipped: skippedMasks,
@@ -1114,7 +1034,7 @@ export default function App() {
       pushToast(
         'Mask 批量导出完成',
         skippedMasks.length ? 'warning' : 'success',
-        `ZIP 内成功 ${exportedMasks.length} 张，跳过 ${skippedMasks.length} 张；labels.json 记录类别编码和文件对应关系`,
+        `ZIP 内包含 ${exportedMasks.length} 组 Mask / HE / IHC patch，跳过 ${skippedMasks.length} 张 Mask；labels.json 记录类别和文件对应关系`,
       )
     } catch (error) {
       pushToast(
@@ -1137,7 +1057,11 @@ export default function App() {
   const annotationEditing = useMemo(
     () => ({
       active: annotationMode || maskMode,
-      tool: annotationMode ? annotationTool : maskMode ? maskTool : 'pointer',
+      tool: annotationMode
+        ? annotationTool
+        : maskMode && maskEditAvailable
+          ? maskTool
+          : 'pointer',
       brushRadius,
       activeGrade,
       offset: annotationOffset,
@@ -1203,7 +1127,7 @@ export default function App() {
     }
 
     const handleKeyDown = (event) => {
-      if (isImporting) return
+      if (isImporting || helpOpen || sourcesDialogOpen) return
       if (isEditableTarget(event.target)) return
 
       if (maskMode) {
@@ -1216,7 +1140,7 @@ export default function App() {
         }
         if (event.key === 'Escape') {
           event.preventDefault()
-          setMaskMode(false)
+          setActiveMode(null)
           return
         }
         if (
@@ -1242,13 +1166,12 @@ export default function App() {
             handleSelectMaskTool(toolKey)
             return
           }
-        }
-        if (!modifier && !event.altKey && ['1', '2', '3'].includes(event.key)) {
-          event.preventDefault()
-          handleSelectMaskLabel(
-            { 1: 'dcis', 2: 'invasive', 3: 'other' }[event.key],
-          )
-          return
+          const label = MASK_LABELS.find((item) => item.shortcut === event.key)
+          if (label) {
+            event.preventDefault()
+            handleSelectMaskLabel(label.key)
+            return
+          }
         }
         // Left/right remain reserved while editing a Mask.
         if (arrowVectors[event.key]) {
@@ -1265,7 +1188,7 @@ export default function App() {
           else handleUndoAnnotations()
           return
         }
-        if (!modifier && !event.altKey && ['1', '2', '3', '4'].includes(event.key)) {
+        if (canGrade && !modifier && !event.altKey && ['1', '2', '3', '4'].includes(event.key)) {
           event.preventDefault()
           handleSelectGrade(GRADE_ORDER[Number(event.key) - 1])
           return
@@ -1315,6 +1238,7 @@ export default function App() {
     anchorMode,
     annotationMode,
     cancelAnchor,
+    canGrade,
     currentGeojsonData,
     dabAvailable,
     dataset.groups,
@@ -1325,10 +1249,12 @@ export default function App() {
     handleSelectMaskTool,
     handleSelectMaskLabel,
     handleUndoAnnotations,
+    helpOpen,
     isImporting,
     maskMode,
     nudgeOffset,
     registrationOpen,
+    sourcesDialogOpen,
     selectedGroupId,
     selectedGroup?.ihc,
   ])
@@ -1506,9 +1432,7 @@ export default function App() {
         setAlignTarget('image')
         setAnchorMode(false)
         setAnchorPair(null)
-        setRegistrationOpen(false)
-        setAnnotationMode(false)
-        setMaskMode(false)
+        setActiveMode(null)
         setAnnotationTool('pointer')
         setMaskTool('pointer')
         setStatsOpen(false)
@@ -1518,11 +1442,6 @@ export default function App() {
         setSidebarOpen(false)
         dispatchManual({ type: 'reset' })
         setFitNonce((value) => value + 1)
-        pushToast(
-          'IHC_YOLO WSI 已载入',
-          'success',
-          `${manifest.stain || 'IHC'} · ${manifest.whole_slide_processed ? '整张切片' : 'ROI 区域'} · ${importedWsi.predictionTiles.length.toLocaleString()} 个预测图块`,
-        )
         window.setTimeout(() => {
           previousUrls.forEach((url) => {
             URL.revokeObjectURL(url)
@@ -1574,8 +1493,7 @@ export default function App() {
       setAlignTarget('image')
       setAnchorMode(false)
       setAnchorPair(null)
-      setAnnotationMode(false)
-      setMaskMode(false)
+      setActiveMode(null)
       setAnnotationTool('pointer')
       setMaskTool('pointer')
       setDabThreshold(DAB_THRESHOLD_DEFAULT)
@@ -1801,9 +1719,9 @@ export default function App() {
         ? ` · ${gradedCount} 个细胞核已手动分级`
         : ''
       pushToast(
-        '配准结果已导出',
+        'GeoJSON 已导出',
         'success',
-        `${name} · 标测偏移 X ${formatSigned(annotationOffset.x)} / Y ${formatSigned(annotationOffset.y)} px · DAB 阈值 ${dabThreshold.toFixed(3)}${gradeSummary}`,
+        `${name} · DAB 阈值 ${dabThreshold.toFixed(3)}${gradeSummary}`,
       )
     } catch (error) {
       pushToast(
@@ -1842,8 +1760,7 @@ export default function App() {
     setAlignTarget('image')
     setAnchorMode(false)
     setAnchorPair(null)
-    setAnnotationMode(false)
-    setMaskMode(false)
+    setActiveMode(null)
     setAnnotationTool('pointer')
     setMaskTool('pointer')
     setDabThreshold(DAB_THRESHOLD_DEFAULT)
@@ -1869,6 +1786,26 @@ export default function App() {
   }, [isImporting, pushToast])
 
   const hasFiles = dataset.files.length > 0
+  const viewerProps = {
+    annotationOffsets: annotationLayerOffsets,
+    registrationOpen,
+    fitNonce,
+    annotation: annotationEditing,
+    annotationFillOpacity,
+    maskFile: viewMaskFile,
+    maskVisible,
+    maskOpacity,
+  }
+  const sliceProps = {
+    ...viewerProps,
+    onMapReady: handleRegisterMap,
+    onViewChange: handleMapViewChange,
+    onZoomAnim: handleMapZoomAnim,
+    anchorMode,
+    anchorPair,
+    onAnchorPlace: handleAnchorPlace,
+    onAnchorDrag: handleAnchorDrag,
+  }
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#1e1e1e] text-[#cccccc]">
@@ -1891,10 +1828,7 @@ export default function App() {
         viewLayout={viewLayout}
         onChangeViewLayout={handleChangeViewLayout}
         onImport={openSourcesDialog}
-        onExport={handleExport}
-        canExport={canExport}
         isImporting={isImporting}
-        exportFileName={registeredFileName}
         onToggleSidebar={() => setSidebarOpen((value) => !value)}
         onOpenHelp={() => setHelpOpen(true)}
         topBarState={topBarState}
@@ -1902,7 +1836,84 @@ export default function App() {
         dataset={dataset}
         selectedGroup={selectedGroup}
         wsiMode={Boolean(wsiCase)}
+        activeMode={activeMode}
+        onToggleMode={handleToggleMode}
+        hasIhcAnnotation={Boolean(ihcAnnotationDescriptor)}
+        gradedCount={gradedCount}
       />
+
+      {activeMode && selectedGroup && !wsiCase && (
+        <Toolbar key={activeMode} mode={activeMode} onClose={() => handleToggleMode(null)}>
+          {registrationOpen && (
+            <RegistrationBar
+              hasIhcImage={Boolean(selectedGroup.ihc)}
+              hasIhcAnnotation={Boolean(ihcAnnotationDescriptor)}
+              annotationLoading={annotationLoading}
+              annotationError={annotationError}
+              annotationOffset={annotationOffset}
+              imageOffset={imageOffset}
+              alignTarget={effectiveAlignTarget}
+              onSelectAlignTarget={handleSelectAlignTarget}
+              onResetOffset={handleResetOffset}
+              anchorMode={anchorMode}
+              anchorPair={anchorPair}
+              onToggleAnchorMode={handleToggleAnchorMode}
+              onFinishAnchor={finishAnchor}
+              onCancelAnchor={cancelAnchor}
+              hasBothImages={Boolean(selectedGroup.he && selectedGroup.ihc)}
+              splitView={viewLayout === 'split'}
+            />
+          )}
+          {annotationMode && (
+            <AnnotationBar
+              tool={annotationTool}
+              onSelectTool={handleSelectAnnotationTool}
+              activeGrade={activeGrade}
+              onSelectGrade={handleSelectGrade}
+              canGrade={canGrade}
+              annotationFillOpacity={annotationFillOpacity}
+              onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
+              dabThreshold={dabThreshold}
+              onDabThresholdChange={handleDabThresholdChange}
+              dabAvailable={dabAvailable}
+              gradedCount={gradedCount}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={handleUndoAnnotations}
+              onRedo={handleRedoAnnotations}
+              onClearGrades={handleClearGrades}
+              onExport={handleExport}
+              canExport={canExport}
+              exportFileName={registeredFileName}
+            />
+          )}
+          {maskMode && (
+            <MaskBar
+              tool={maskTool}
+              onSelectTool={handleSelectMaskTool}
+              brushRadius={brushRadius}
+              onBrushRadiusChange={setBrushRadius}
+              maskVisible={maskVisible}
+              onToggleMask={handleToggleMask}
+              maskOpacity={maskOpacity}
+              onMaskOpacityChange={handleChangeMaskOpacity}
+              maskOpCount={maskOps.length}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={handleUndoAnnotations}
+              onRedo={handleRedoAnnotations}
+              onClearMask={handleClearMask}
+              canExportTrainingMask={Boolean(editedMask.surface)}
+              onExportTrainingMask={handleExportTrainingMask}
+              batchMaskCount={maskGroups.length}
+              batchExportProgress={maskBatchExport}
+              onExportAllMasks={handleExportAllMasks}
+              maskLabel={maskLabel}
+              onSelectMaskLabel={handleSelectMaskLabel}
+            />
+          )}
+        </Toolbar>
+      )}
 
       <div className="relative flex min-h-0 flex-1">
         {sidebarOpen && (
@@ -1931,236 +1942,61 @@ export default function App() {
           />
         </div>
 
-        <main className="flex min-w-0 flex-1 flex-col bg-[#1e1e1e]">
-          {selectedGroup ? (
-            wsiCase ? (
-              <div className="grid min-h-0 flex-1 gap-3 p-3">
-                <YoloWsiViewer caseData={wsiCase} fitNonce={fitNonce} />
-              </div>
-            ) : (
-            <>
-              <CaseStrip
-                selectedGroup={selectedGroup}
-                annotation={resolvedIhcAnnotationFile}
-                annotationLoading={annotationLoading}
-                annotationError={annotationError}
-                annotationOffset={annotationOffset}
-                imageOffset={imageOffset}
-                alignTarget={effectiveAlignTarget}
-                hasIhcImage={Boolean(selectedGroup?.ihc)}
-                hasIhcAnnotation={Boolean(ihcAnnotationDescriptor)}
-                onSelectAlignTarget={handleSelectAlignTarget}
-                onResetOffset={handleResetOffset}
-                anchorMode={anchorMode}
-                anchorPair={anchorPair}
-                onToggleAnchorMode={handleToggleAnchorMode}
-                onFinishAnchor={finishAnchor}
-                onCancelAnchor={cancelAnchor}
-                anchorsDisabled={viewLayout !== 'split' || annotationMode || maskMode}
-                annotationMode={annotationMode}
-                onToggleAnnotationMode={handleToggleAnnotationMode}
-                manualAnnotationCount={gradedCount}
-                registrationOpen={registrationOpen}
-                onToggleRegistration={handleToggleRegistration}
-                maskAvailable={Boolean(selectedGroup?.mask)}
-                maskMode={maskMode}
-                onToggleMaskMode={handleToggleMaskMode}
-                toolbar={
-                  annotationMode ? (
-                    <AnnotationBar
-                      embedded
-                      tool={annotationTool}
-                      onSelectTool={handleSelectAnnotationTool}
-                      activeGrade={activeGrade}
-                      onSelectGrade={handleSelectGrade}
-                      canGrade={canGrade}
-                      annotationFillOpacity={annotationFillOpacity}
-                      onAnnotationFillOpacityChange={handleChangeAnnotationFillOpacity}
-                      dabThreshold={dabThreshold}
-                      onDabThresholdChange={handleDabThresholdChange}
-                      dabAvailable={dabAvailable}
-                      gradedCount={gradedCount}
-                      canUndo={canUndo}
-                      canRedo={canRedo}
-                      onUndo={handleUndoAnnotations}
-                      onRedo={handleRedoAnnotations}
-                      onClearGrades={handleClearGrades}
-                      onClose={handleToggleAnnotationMode}
-                    />
-                  ) : maskMode && selectedGroup?.mask ? (
-                    <MaskBar
-                      embedded
-                      tool={maskTool}
-                      onSelectTool={handleSelectMaskTool}
-                      brushRadius={brushRadius}
-                      onBrushRadiusChange={setBrushRadius}
-                      maskVisible={maskVisible}
-                      onToggleMask={handleToggleMask}
-                      maskOpacity={maskOpacity}
-                      onMaskOpacityChange={handleChangeMaskOpacity}
-                      maskOpCount={maskOps.length}
-                      canUndo={canUndo}
-                      canRedo={canRedo}
-                      onUndo={handleUndoAnnotations}
-                      onRedo={handleRedoAnnotations}
-                      onClearMask={handleClearMask}
-                      canExportMask={canExportMask}
-                      onExportMask={handleExportMask}
-                      canExportTrainingMask={canExportMask}
-                      onExportTrainingMask={handleExportTrainingMask}
-                      batchMaskCount={maskGroups.length}
-                      batchExporting={Boolean(maskBatchExport)}
-                      batchExportProgress={maskBatchExport}
-                      onExportAllMasks={handleExportAllMasks}
-                      maskLabel={maskLabel}
-                      onSelectMaskLabel={handleSelectMaskLabel}
-                      onClose={handleToggleMaskMode}
-                    />
-                  ) : null
-                }
-              />
-
-              {viewLayout === 'overlay' ? (
-                <div className="grid min-h-0 flex-1 gap-3 p-3">
-                  <OverlayViewer
-                    heImageFile={resolvedHeFile}
-                    ihcImageFile={resolvedIhcFile}
-                    annotationLayers={heViewAnnotations}
-                    annotationOffsets={annotationLayerOffsets}
-                    imageOffset={imageOffset}
-                    heOpacity={overlayOpacity.he}
-                    ihcOpacity={overlayOpacity.ihc}
-                    onOpacityChange={handleChangeOverlayOpacity}
-                    activeTarget={effectiveAlignTarget}
-                    activeOffset={activeOffset}
-                    fitNonce={fitNonce}
-                    onResetOffset={handleResetOffset}
-                    onToggleAnnotationLayer={handleToggleHeViewLayer}
-                    annotation={annotationEditing}
-                    annotationFillOpacity={annotationFillOpacity}
-                    maskFile={viewMaskFile}
-                    maskVisible={maskVisible}
-                    maskOpacity={maskOpacity}
-                  />
-                </div>
-              ) : viewLayout === 'ihc-focus' || viewLayout === 'he-focus' ? (
-                <div
-                  className={`grid min-h-0 flex-1 gap-3 p-3 ${
-                    viewLayout === 'ihc-focus' ? 'grid-cols-1' : 'grid-cols-1'
-                  }`}
-                >
-                  {viewLayout === 'ihc-focus' ? (
-                    <SliceViewer
-                      kind="ihc"
-                      viewIndex={2}
-                      imageFile={resolvedIhcFile}
-                      annotationLayers={ihcViewAnnotations}
-                      annotationOffsets={annotationLayerOffsets}
-                      imageOffset={imageOffset}
-                      activeTarget={effectiveAlignTarget}
-                      activeOffset={activeOffset}
-                      fitNonce={fitNonce}
-                      onMapReady={handleRegisterMap}
-                      onViewChange={handleMapViewChange}
-                      onZoomAnim={handleMapZoomAnim}
-                      onResetOffset={handleResetOffset}
-                      onToggleAnnotationLayer={handleToggleIhcViewLayer}
-                      anchorMode={anchorMode}
-                      anchorPair={anchorPair}
-                      onAnchorPlace={handleAnchorPlace}
-                      onAnchorDrag={handleAnchorDrag}
-                      annotation={annotationEditing}
-                      annotationFillOpacity={annotationFillOpacity}
-                      maskFile={viewMaskFile}
-                      maskVisible={maskVisible}
-                      maskOpacity={maskOpacity}
-                    />
-                  ) : (
-                    <SliceViewer
-                      kind="he"
-                      viewIndex={1}
-                      imageFile={resolvedHeFile}
-                      annotationLayers={heViewAnnotations}
-                      annotationOffsets={annotationLayerOffsets}
-                      imageOffset={EMPTY_OFFSET}
-                      fitNonce={fitNonce}
-                      onMapReady={handleRegisterMap}
-                      onViewChange={handleMapViewChange}
-                      onZoomAnim={handleMapZoomAnim}
-                      onResetOffset={NOOP}
-                      onToggleAnnotationLayer={handleToggleHeViewLayer}
-                      anchorMode={anchorMode}
-                      anchorPair={anchorPair}
-                      onAnchorPlace={handleAnchorPlace}
-                      onAnchorDrag={handleAnchorDrag}
-                      annotation={annotationEditing}
-                      annotationFillOpacity={annotationFillOpacity}
-                      maskFile={viewMaskFile}
-                      maskVisible={maskVisible}
-                      maskOpacity={maskOpacity}
-                    />
-                  )}
-                </div>
-              ) : (
-                <div className="grid min-h-0 flex-1 grid-cols-2 gap-3 p-3">
-                  <SliceViewer
-                    kind="he"
-                    viewIndex={1}
-                    imageFile={resolvedHeFile}
-                    annotationLayers={heViewAnnotations}
-                    annotationOffsets={annotationLayerOffsets}
-                    imageOffset={EMPTY_OFFSET}
-                    fitNonce={fitNonce}
-                    onMapReady={handleRegisterMap}
-                    onViewChange={handleMapViewChange}
-                    onZoomAnim={handleMapZoomAnim}
-                    onResetOffset={NOOP}
-                    onToggleAnnotationLayer={handleToggleHeViewLayer}
-                    anchorMode={anchorMode}
-                    anchorPair={anchorPair}
-                    onAnchorPlace={handleAnchorPlace}
-                    onAnchorDrag={handleAnchorDrag}
-                    annotation={annotationEditing}
-                    annotationFillOpacity={annotationFillOpacity}
-                    maskFile={viewMaskFile}
-                    maskVisible={maskVisible}
-                    maskOpacity={maskOpacity}
-                  />
-                  <SliceViewer
-                    kind="ihc"
-                    viewIndex={2}
-                    imageFile={resolvedIhcFile}
-                    annotationLayers={ihcViewAnnotations}
-                    annotationOffsets={annotationLayerOffsets}
-                    imageOffset={imageOffset}
-                    activeTarget={effectiveAlignTarget}
-                    activeOffset={activeOffset}
-                    fitNonce={fitNonce}
-                    onMapReady={handleRegisterMap}
-                    onViewChange={handleMapViewChange}
-                    onZoomAnim={handleMapZoomAnim}
-                    onResetOffset={handleResetOffset}
-                    onToggleAnnotationLayer={handleToggleIhcViewLayer}
-                    anchorMode={anchorMode}
-                    anchorPair={anchorPair}
-                    onAnchorPlace={handleAnchorPlace}
-                    onAnchorDrag={handleAnchorDrag}
-                    annotation={annotationEditing}
-                    annotationFillOpacity={annotationFillOpacity}
-                    maskFile={viewMaskFile}
-                    maskVisible={maskVisible}
-                    maskOpacity={maskOpacity}
-                  />
-                </div>
-              )}
-            </>
-            )
-          ) : (
+        <main className="isolate flex min-w-0 flex-1 flex-col bg-[#1e1e1e]">
+          {!selectedGroup ? (
             <WorkspaceEmpty
               hasFiles={hasFiles}
               onImport={openSourcesDialog}
               onRestoreDemo={handleRestoreDemo}
             />
+          ) : wsiCase ? (
+            <YoloWsiViewer key={fitNonce} caseData={wsiCase} />
+          ) : viewLayout === 'overlay' ? (
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 p-3">
+              <OverlayViewer
+                {...viewerProps}
+                heImageFile={resolvedHeFile}
+                ihcImageFile={resolvedIhcFile}
+                annotationLayers={heViewAnnotations}
+                imageOffset={imageOffset}
+                heOpacity={overlayOpacity.he}
+                ihcOpacity={overlayOpacity.ihc}
+                onOpacityChange={handleChangeOverlayOpacity}
+                activeTarget={effectiveAlignTarget}
+                activeOffset={activeOffset}
+                onResetOffset={handleResetOffset}
+                onToggleAnnotationLayer={handleToggleHeViewLayer}
+              />
+            </div>
+          ) : (
+            <div className={`grid min-h-0 flex-1 gap-3 p-3 ${
+              viewLayout === 'split' ? 'grid-cols-2' : 'grid-cols-1'
+            }`}>
+              {viewLayout !== 'ihc-focus' && (
+                <SliceViewer
+                  {...sliceProps}
+                  kind="he"
+                  viewIndex={1}
+                  imageFile={resolvedHeFile}
+                  annotationLayers={heViewAnnotations}
+                  onToggleAnnotationLayer={handleToggleHeViewLayer}
+                />
+              )}
+              {viewLayout !== 'he-focus' && (
+                <SliceViewer
+                  {...sliceProps}
+                  kind="ihc"
+                  viewIndex={2}
+                  imageFile={resolvedIhcFile}
+                  annotationLayers={ihcViewAnnotations}
+                  imageOffset={imageOffset}
+                  activeTarget={effectiveAlignTarget}
+                  activeOffset={activeOffset}
+                  onResetOffset={handleResetOffset}
+                  onToggleAnnotationLayer={handleToggleIhcViewLayer}
+                />
+              )}
+            </div>
           )}
         </main>
 
@@ -2172,6 +2008,7 @@ export default function App() {
             onToggleCollapsed={() => setStatsOpen((value) => !value)}
           />
         )}
+        <ToastViewport toasts={toasts} onDismiss={dismissToast} />
       </div>
 
       {helpOpen && (
@@ -2211,8 +2048,6 @@ export default function App() {
       )}
 
       {isImporting && <ImportOverlay progress={importProgress} />}
-
-      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

@@ -37,7 +37,7 @@ export default function ToastViewport({ toasts, onDismiss }) {
 
   return (
     <div
-      className="pointer-events-none fixed right-4 top-[76px] z-[10000] flex w-[min(350px,calc(100vw-32px))] flex-col gap-2"
+      className="pointer-events-none absolute right-4 top-2 z-20 flex w-[min(350px,calc(100%-32px))] flex-col gap-2"
       aria-live="polite"
       aria-atomic="false"
     >
@@ -56,7 +56,7 @@ export default function ToastViewport({ toasts, onDismiss }) {
                 {toast.title}
               </p>
               {toast.message && (
-                <p className="mt-0.5 line-clamp-3 text-[9.5px] leading-4 text-[#98a1ad]">
+                <p className="mt-0.5 line-clamp-3 break-words text-[9.5px] leading-4 text-[#98a1ad]">
                   {toast.message}
                 </p>
               )}

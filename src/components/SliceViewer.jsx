@@ -9,10 +9,10 @@ import {
   Layers3,
   Loader2,
   Maximize2,
-  Move3d,
-  RotateCcw,
 } from 'lucide-react'
+import RegistrationOffset from './RegistrationOffset'
 import { countGeoJSONFeatures, toLeafletGeoJSON } from '../utils/geojson'
+import { fitSlide, formatSigned, imageBounds } from '../utils/slideView'
 import {
   annotationPathStyle,
   annotationPointStyle,
@@ -61,10 +61,6 @@ function imagePointToLatLng(point, imageHeight) {
   return L.latLng(Number(imageHeight) - point.y, point.x)
 }
 
-function formatSigned(value) {
-  return `${value >= 0 ? '+' : ''}${value}`
-}
-
 function formatCoordinate(value) {
   if (value === null || value === undefined) return '—'
   return Number(value).toFixed(1)
@@ -97,6 +93,7 @@ function SliceViewer({
   imageOffset = EMPTY_OFFSET,
   activeTarget = 'image',
   activeOffset = EMPTY_OFFSET,
+  registrationOpen = false,
   fitNonce,
   onMapReady,
   onViewChange,
@@ -187,7 +184,6 @@ function SliceViewer({
         featureCount: countGeoJSONFeatures(layer.file?.geojson),
         loading: Boolean(layer.file?.loading) && !layer.file?.error,
         error: layer.file?.error || null,
-        dataReady: Boolean(layer.file?.geojson),
       })),
     [availableLayers],
   )
@@ -206,9 +202,6 @@ function SliceViewer({
     )
     .join('|')
   const annotationError = layerDetails.find((layer) => layer.error)?.error
-  const activeLayerCount = layerDetails.filter(
-    (layer) => layer.visible && layer.dataReady,
-  ).length
 
   const resolvedImageState = !image?.url
     ? 'empty'
@@ -341,11 +334,8 @@ function SliceViewer({
     setMapReady(true)
     onMapReadyRef.current?.(kind, map)
 
-    const resizeObserver = new ResizeObserver(() => {
-      window.requestAnimationFrame(() => {
-        if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
-      })
-    })
+    // Keep the same tissue under the viewport center when a tool row opens.
+    const resizeObserver = new ResizeObserver(() => map.invalidateSize())
     resizeObserver.observe(mapNodeRef.current)
 
     return () => {
@@ -384,11 +374,7 @@ function SliceViewer({
     }
 
     setImageState({ url: image.url, state: 'loading' })
-    const bounds = L.latLngBounds(
-      [0, 0],
-      [Number(image.height) || 1000, Number(image.width) || 1000],
-    )
-    const layer = L.imageOverlay(image.url, bounds, {
+    const layer = L.imageOverlay(image.url, imageBounds(image), {
       pane: 'slidePane',
       interactive: false,
       className: 'slice-image-overlay',
@@ -414,8 +400,7 @@ function SliceViewer({
     }
   }, [mapReady, image?.url, image?.width, image?.height, imageFile?.name, meta.label])
 
-  // Tumor mask overlay. The mask PNG is already tinted with a transparent
-  // background by decodeMaskFile, so a plain imageOverlay is enough.
+  // The Mask preview already includes the current edits and class color.
   useEffect(() => {
     const map = mapRef.current
     if (!mapReady || !map) return undefined
@@ -425,11 +410,7 @@ function SliceViewer({
     }
     if (!maskVisible || !maskFile?.image?.url || !image?.url) return undefined
 
-    const bounds = L.latLngBounds(
-      [0, 0],
-      [Number(image.height) || 1000, Number(image.width) || 1000],
-    )
-    const layer = L.imageOverlay(maskFile.image.url, bounds, {
+    const layer = L.imageOverlay(maskFile.image.url, imageBounds(image), {
       pane: 'maskPane',
       interactive: false,
       opacity: maskOpacity,
@@ -453,25 +434,8 @@ function SliceViewer({
     const map = mapRef.current
     if (!mapReady || !map) return
 
-    if (!image?.url) {
-      map.setMaxBounds(null)
-      return
-    }
-
-    const bounds = L.latLngBounds(
-      [0, 0],
-      [Number(image.height) || 1000, Number(image.width) || 1000],
-    )
-
-    map.setMaxBounds(bounds.pad(0.85))
-    map.fitBounds(bounds, {
-      padding: [12, 12],
-      animate: false,
-    })
+    fitSlide(map, image)
     setZoom(map.getZoom())
-    window.requestAnimationFrame(() => {
-      if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
-    })
   }, [mapReady, image?.url, image?.width, image?.height, fitNonce])
 
   useEffect(() => {
@@ -926,11 +890,8 @@ function SliceViewer({
 
   const fitView = useCallback(() => {
     const map = mapRef.current
-    if (!map || !image) return
-    const bounds = L.latLngBounds(
-      [0, 0],
-      [Number(image.height) || 1000, Number(image.width) || 1000],
-    )
+    const bounds = imageBounds(image)
+    if (!map || !bounds) return
     map.fitBounds(bounds, { padding: [12, 12], animate: true, duration: 0.24 })
   }, [image])
 
@@ -941,7 +902,12 @@ function SliceViewer({
     Boolean(image?.url) && resolvedImageState === 'error'
   const showImagePlaceholder = !image?.url && !fileError && !imageDecoding
   const showErrorPlaceholder = Boolean(fileError) || hasImageError
-  const showActiveOffsetHud = kind === 'ihc' && image?.url && !showErrorPlaceholder
+  const showActiveOffsetHud =
+    registrationOpen &&
+    !anchorMode &&
+    kind === 'ihc' &&
+    image?.url &&
+    !showErrorPlaceholder
   const anchorDelta = anchorPair
     ? {
         x: Math.round((anchorPair.he.x - anchorPair.ihc.x) * 100) / 100,
@@ -954,10 +920,10 @@ function SliceViewer({
       aria-label={`${meta.label} 视图`}
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[#38475d] bg-[#2d2d2d] shadow-panel"
     >
-      <header className="flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-[#3b4554] bg-[linear-gradient(180deg,#303134,#2b2c2f)] px-3">
+      <header className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-[#3b4554] bg-[linear-gradient(180deg,#303134,#2b2c2f)] px-2 sm:h-[58px] sm:gap-3 sm:px-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border font-mono text-[9px] font-semibold tracking-[0.02em] ${meta.badge}`}
+            className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border font-mono text-[9px] font-semibold tracking-[0.02em] min-[416px]:flex ${meta.badge}`}
           >
             {meta.short}
           </span>
@@ -1029,13 +995,13 @@ function SliceViewer({
         )}
 
         {anchorMode && image?.url && !showErrorPlaceholder && (
-          <div className="pointer-events-none absolute left-1/2 top-3 z-[690] flex max-w-[calc(100%-132px)] -translate-x-1/2 flex-col gap-0.5 rounded-md border border-[#8a6430]/80 bg-[#2b2113]/94 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)] backdrop-blur-md">
+          <div className="pointer-events-none absolute left-1/2 top-3 z-[690] flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-col gap-0.5 rounded-md border border-[#8a6430]/80 bg-[#2b2113]/94 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)] backdrop-blur-md">
             <div className="flex items-center gap-2">
               <Crosshair
                 className="h-3.5 w-3.5 shrink-0 text-[#f0c987]"
                 strokeWidth={1.8}
               />
-              <span className="truncate text-[9.5px] text-[#e3cda5]">
+              <span className="text-[9.5px] text-[#e3cda5]">
                 {!anchorPair
                   ? '点击本图放置配准锚点'
                   : anchorPair.sourceSide === kind
@@ -1044,7 +1010,7 @@ function SliceViewer({
               </span>
             </div>
             {anchorDelta && (
-              <span className="pl-[22px] font-mono text-[8.5px] whitespace-nowrap text-[#e8cf9f]/90">
+              <span className="font-mono text-[8.5px] text-[#e8cf9f]/90 sm:pl-[22px]">
                 ΔX {formatSigned(anchorDelta.x)} · ΔY {formatSigned(anchorDelta.y)} px
               </span>
             )}
@@ -1081,39 +1047,7 @@ function SliceViewer({
         )}
 
         {showActiveOffsetHud && (
-          <div
-            className={`pointer-events-auto absolute right-3 top-3 z-[680] flex items-center gap-2 rounded-md border px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.26)] backdrop-blur-md ${
-              activeTarget === 'image'
-                ? 'border-[#385b84]/80 bg-[#17212b]/92'
-                : 'border-[#315b4d]/80 bg-[#17241f]/90'
-            }`}
-          >
-            <Move3d
-              className={`h-3.5 w-3.5 ${
-                activeTarget === 'image' ? 'text-[#78b8f0]' : 'text-[#70d8b0]'
-              }`}
-              strokeWidth={1.7}
-            />
-            <span className="text-[9px] font-medium tracking-[0.03em] text-[#9bb1c4]">
-              {activeTarget === 'image' ? '图像配准' : '标测偏移'}
-            </span>
-            <span className="ml-0.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[#d2e4e0]">
-              <span>X {formatSigned(activeOffset.x)}</span>
-              <span className="h-2.5 w-px bg-white/10" />
-              <span>Y {formatSigned(activeOffset.y)}</span>
-            </span>
-            {(activeOffset.x !== 0 || activeOffset.y !== 0) && (
-              <button
-                type="button"
-                onClick={onResetOffset}
-                title="将当前偏移归零"
-                aria-label="将当前偏移归零"
-                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-[#8ca6b9] transition-colors hover:bg-white/[0.07] hover:text-[#d4ebe1]"
-              >
-                <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
-              </button>
-            )}
-          </div>
+          <RegistrationOffset target={activeTarget} offset={activeOffset} onReset={onResetOffset} />
         )}
 
         {kind === 'ihc' &&
@@ -1185,12 +1119,6 @@ function SliceViewer({
           {image?.isPreview && (
             <span className="rounded bg-[#39404b] px-1 py-[1px] text-[7.5px] text-[#9ba6b5]">
               PREVIEW
-            </span>
-          )}
-          {layerDetails.length > 0 && (
-            <span className="flex items-center gap-1 text-[#788896]">
-              <Layers3 className="h-2.5 w-2.5" />
-              {activeLayerCount} / {layerDetails.length} 标测
             </span>
           )}
         </div>

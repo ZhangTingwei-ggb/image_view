@@ -7,10 +7,10 @@ import {
   Layers3,
   Loader2,
   Maximize2,
-  Move3d,
-  RotateCcw,
 } from 'lucide-react'
+import RegistrationOffset from './RegistrationOffset'
 import { countGeoJSONFeatures, toLeafletGeoJSON } from '../utils/geojson'
+import { fitSlide, imageBounds } from '../utils/slideView'
 import {
   annotationPathStyle,
   annotationPointStyle,
@@ -49,21 +49,9 @@ const IMAGE_META = {
   },
 }
 
-function formatSigned(value) {
-  return `${value >= 0 ? '+' : ''}${value}`
-}
-
 function formatCoordinate(value) {
   if (value === null || value === undefined) return '—'
   return Number(value).toFixed(1)
-}
-
-function imageBounds(image) {
-  if (!image?.url) return null
-  return L.latLngBounds(
-    [0, 0],
-    [Number(image.height) || 1000, Number(image.width) || 1000],
-  )
 }
 
 function sliderBackground(value, color) {
@@ -82,6 +70,7 @@ function OverlayViewer({
   onOpacityChange,
   activeTarget = 'image',
   activeOffset = EMPTY_OFFSET,
+  registrationOpen = false,
   fitNonce,
   onResetOffset,
   onToggleAnnotationLayer,
@@ -148,7 +137,6 @@ function OverlayViewer({
         featureCount: countGeoJSONFeatures(layer.file?.geojson),
         loading: Boolean(layer.file?.loading) && !layer.file?.error,
         error: layer.file?.error || null,
-        dataReady: Boolean(layer.file?.geojson),
       })),
     [availableLayers],
   )
@@ -166,9 +154,6 @@ function OverlayViewer({
         }`,
     )
     .join('|')
-  const activeLayerCount = layerDetails.filter(
-    (layer) => layer.visible && layer.dataReady,
-  ).length
   const annotationError = layerDetails.find((layer) => layer.error)?.error
 
   const heAnnotationHeight =
@@ -288,11 +273,7 @@ function OverlayViewer({
     setZoom(map.getZoom())
     setMapReady(true)
 
-    const resizeObserver = new ResizeObserver(() => {
-      window.requestAnimationFrame(() => {
-        if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
-      })
-    })
+    const resizeObserver = new ResizeObserver(() => map.invalidateSize())
     resizeObserver.observe(mapNodeRef.current)
 
     return () => {
@@ -493,20 +474,10 @@ function OverlayViewer({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!mapReady || !map) return undefined
-    const bounds = imageBounds(referenceImage)
-    if (!bounds) {
-      map.setMaxBounds(null)
-      return undefined
-    }
+    if (!mapReady || !map) return
 
-    map.setMaxBounds(bounds.pad(0.85))
-    map.fitBounds(bounds, { padding: [12, 12], animate: false })
+    fitSlide(map, referenceImage)
     setZoom(map.getZoom())
-    window.requestAnimationFrame(() => {
-      if (mapRef.current) mapRef.current.invalidateSize({ pan: false })
-    })
-    return undefined
   }, [
     mapReady,
     referenceImage?.url,
@@ -895,7 +866,7 @@ function OverlayViewer({
       aria-label="HE / IHC 叠加对比视图"
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-[#38475d] bg-[#2d2d2d] shadow-panel"
     >
-      <header className="flex h-[58px] shrink-0 items-center justify-between gap-3 border-b border-[#3b4554] bg-[linear-gradient(180deg,#303134,#2b2c2f)] px-3">
+      <header className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-[#3b4554] bg-[linear-gradient(180deg,#303134,#2b2c2f)] px-2 sm:h-[58px] sm:gap-3 sm:px-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#8f7bd4]/30 bg-[linear-gradient(135deg,rgba(255,111,145,0.22),rgba(101,230,178,0.22))] font-mono text-[9px] font-semibold tracking-[0.02em] text-[#e6dcff]">
             OVR
@@ -974,7 +945,7 @@ function OverlayViewer({
         )}
 
         {hasAnyImage && !anyImageError && (
-          <div className="absolute left-3 top-3 z-[680] w-[224px] rounded-lg border border-[#3d4654]/90 bg-[#1d2127]/92 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur-md">
+          <div className="absolute left-3 top-3 z-[680] w-[144px] rounded-lg border border-[#3d4654]/90 bg-[#1d2127]/92 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur-md sm:w-[224px]">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[9px] uppercase tracking-[0.1em] text-[#8490a0]">
                 <Layers3 className="h-3 w-3" strokeWidth={1.7} />
@@ -1007,6 +978,7 @@ function OverlayViewer({
                     onChange={(event) =>
                       onOpacityChange?.(side, Number(event.target.value) / 100)
                     }
+                    onPointerUp={(event) => event.currentTarget.blur()}
                     aria-label={`${meta.label}不透明度`}
                     className="opacity-slider mt-1.5 disabled:cursor-not-allowed disabled:opacity-40"
                     style={{
@@ -1020,40 +992,8 @@ function OverlayViewer({
           </div>
         )}
 
-        {hasAnyImage && !anyImageError && (
-          <div
-            className={`pointer-events-auto absolute right-3 top-3 z-[680] flex items-center gap-2 rounded-md border px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.26)] backdrop-blur-md ${
-              activeTarget === 'image'
-                ? 'border-[#385b84]/80 bg-[#17212b]/92'
-                : 'border-[#315b4d]/80 bg-[#17241f]/90'
-            }`}
-          >
-            <Move3d
-              className={`h-3.5 w-3.5 ${
-                activeTarget === 'image' ? 'text-[#78b8f0]' : 'text-[#70d8b0]'
-              }`}
-              strokeWidth={1.7}
-            />
-            <span className="text-[9px] font-medium tracking-[0.03em] text-[#9bb1c4]">
-              {activeTarget === 'image' ? 'IHC 图像偏移' : 'IHC 标测偏移'}
-            </span>
-            <span className="ml-0.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[#d2e4e0]">
-              <span>X {formatSigned(activeOffset.x)}</span>
-              <span className="h-2.5 w-px bg-white/10" />
-              <span>Y {formatSigned(activeOffset.y)}</span>
-            </span>
-            {(activeOffset.x !== 0 || activeOffset.y !== 0) && (
-              <button
-                type="button"
-                onClick={onResetOffset}
-                title="将当前偏移归零"
-                aria-label="将当前偏移归零"
-                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-[#8ca6b9] transition-colors hover:bg-white/[0.07] hover:text-[#d4ebe1]"
-              >
-                <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
-              </button>
-            )}
-          </div>
+        {registrationOpen && hasAnyImage && !anyImageError && (
+          <RegistrationOffset target={activeTarget} offset={activeOffset} onReset={onResetOffset} />
         )}
 
         {annotationError && hasAnyImage && !anyImageError && (
@@ -1128,12 +1068,6 @@ function OverlayViewer({
               ? `HE ${heImage ? '✓' : '—'} · IHC ${ihcImage ? '✓' : '—'}`
               : '— × — px'}
           </span>
-          {layerDetails.length > 0 && (
-            <span className="flex items-center gap-1 text-[#788896]">
-              <Layers3 className="h-2.5 w-2.5" />
-              {activeLayerCount} / {layerDetails.length} 标测
-            </span>
-          )}
           <span className="hidden whitespace-nowrap text-[#5f6874] md:inline">
             HE {Math.round(heOpacity * 100)}% · IHC {Math.round(ihcOpacity * 100)}%
           </span>

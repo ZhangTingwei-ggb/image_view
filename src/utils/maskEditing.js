@@ -27,7 +27,7 @@ export const MASK_LABELS = Object.freeze([
     key: 'other',
     label: '其他',
     shortcut: '3',
-    classId: 3,
+    classId: 0,
     color: '#58a6d8',
     rgb: [88, 166, 216],
   },
@@ -140,7 +140,7 @@ export function applyMaskOperations(surface, operations = []) {
   return surface
 }
 
-/** Tinted RGBA preview (red tumor on transparent background) for display. */
+/** Tinted RGBA preview in the selected class color on a transparent background. */
 export async function makeTintedMaskUrl(surface, label = 'other') {
   const canvas = document.createElement('canvas')
   canvas.width = surface.width
@@ -165,30 +165,9 @@ export async function makeTintedMaskUrl(surface, label = 'other') {
   return URL.createObjectURL(blob)
 }
 
-/** Export a grayscale 0/255 PNG with the original mask geometry. */
-export async function makeBinaryMaskPng(surface) {
-  const canvas = document.createElement('canvas')
-  canvas.width = surface.width
-  canvas.height = surface.height
-  const context = canvas.getContext('2d')
-  const pixels = surface.context.getImageData(0, 0, surface.width, surface.height)
-  for (let index = 0; index < pixels.data.length; index += 4) {
-    const value = pixels.data[index + 3] > 127 ? 255 : 0
-    pixels.data[index] = value
-    pixels.data[index + 1] = value
-    pixels.data[index + 2] = value
-    pixels.data[index + 3] = 255
-  }
-  context.putImageData(pixels, 0, 0)
-  const blob = await canvasToBlob(canvas)
-  canvas.width = 0
-  canvas.height = 0
-  return blob
-}
-
 /**
- * Export a single-class segmentation mask as an 8-bit grayscale PNG.
- * Background and "other" are 0, DCIS is 1, and invasive carcinoma is 2.
+ * Canvas writes RGBA: each RGB channel contains the same 8-bit class value.
+ * Other is 0, DCIS is 1, and invasive carcinoma is 2.
  */
 export async function makeClassMaskPng(surface, label = 'other') {
   const classValue = getMaskLabelMeta(label).classId

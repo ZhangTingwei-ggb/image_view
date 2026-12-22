@@ -15,19 +15,19 @@ export const IHC_GRADES = {
     key: 'weak',
     label: '弱阳性',
     short: '1+',
-    color: '#facc15',
-    stroke: '#facc15',
-    chip: 'border-[#8a7420]/80 bg-[#2a2413]/90 text-[#f5dd7a]',
-    dotClass: 'bg-[#facc15]',
+    color: '#a78bfa',
+    stroke: '#a78bfa',
+    chip: 'border-[#5d50a0]/80 bg-[#241f33]/90 text-[#c9bdf5]',
+    dotClass: 'bg-[#a78bfa]',
   },
   moderate: {
     key: 'moderate',
     label: '中等阳性',
     short: '2+',
-    color: '#a78bfa',
-    stroke: '#a78bfa',
-    chip: 'border-[#5d50a0]/80 bg-[#241f33]/90 text-[#c9bdf5]',
-    dotClass: 'bg-[#a78bfa]',
+    color: '#ffa100',
+    stroke: '#ffa100',
+    chip: 'border-[#a06921]/80 bg-[#332414]/90 text-[#ffc978]',
+    dotClass: 'bg-[#ffa100]',
   },
   strong: {
     key: 'strong',
@@ -41,6 +41,7 @@ export const IHC_GRADES = {
 }
 
 export const GRADE_ORDER = ['negative', 'weak', 'moderate', 'strong']
+export const GRADE_COLORS = GRADE_ORDER.map((key) => IHC_GRADES[key].color)
 export const DEFAULT_GRADE = 'negative'
 
 /** Return true when an imported feature is a DAB / match-positive cell. */

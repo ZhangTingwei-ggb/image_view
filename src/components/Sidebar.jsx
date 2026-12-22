@@ -307,7 +307,7 @@ function Sidebar({
             const geoCount = [group.heGeojson, group.ihcGeojson].filter(Boolean).length
             const pair = group.he && group.ihc
             const summary = [
-              pair ? 'HE·IHC' : group.he ? 'HE' : 'IHC',
+              group.wsi ? 'IHC · WSI' : pair ? 'HE·IHC' : group.he ? 'HE' : 'IHC',
               geoCount ? `GEO×${geoCount}` : null,
             ]
               .filter(Boolean)
@@ -317,7 +317,7 @@ function Sidebar({
                 key={group.id}
                 type="button"
                 onClick={() => onSelectGroup(group.id)}
-                title={group.fullLabel || group.label}
+                title={group.label}
                 className={`flex w-full flex-col gap-0.5 border-b border-transparent px-1.5 py-1.5 text-left transition-colors ${
                   selected
                     ? 'border-l-2 border-l-[#6195ff] bg-[linear-gradient(90deg,rgba(58,98,191,0.22),rgba(55,72,105,0.08))]'
@@ -327,7 +327,7 @@ function Sidebar({
                 <span className="flex items-center gap-1.5">
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      group.he && group.ihc
+                      group.wsi || pair
                         ? 'bg-[#61d3a7]'
                         : 'bg-[#d8ad63]'
                     }`}
@@ -404,8 +404,8 @@ function Sidebar({
             <button
               type="button"
               onClick={onCycleSidebar}
-              aria-label="侧栏：完整 → 仅图标 → 隐藏"
-              title="侧栏：完整 → 仅图标 → 隐藏"
+              aria-label="切换到精简侧栏"
+              title="切换到精简侧栏"
               className="flex h-6 w-6 items-center justify-center rounded border border-transparent text-[#6d7684] transition-colors hover:border-[#3f4652] hover:bg-white/[0.04] hover:text-[#c2cfdf]"
             >
               <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.7} />

@@ -27,10 +27,36 @@ function joinPath(directory, file) {
   return normalizePath([directory, file].filter(Boolean).join('/'))
 }
 
+// summary.json is optional. Never block browsing on a missing or stale summary.
+async function readSummary(file, manifest) {
+  if (!file) return null
+  try {
+    const summary = JSON.parse(await file.text())
+    const grid = summary.grid
+    const [x, y] = manifest.grid_origin_level0 || [0, 0]
+    if (
+      (summary.mode && summary.mode !== 'wsi') ||
+      (summary.stain && manifest.stain && summary.stain !== manifest.stain) ||
+      (summary.whole_slide_processed != null &&
+        summary.whole_slide_processed !== manifest.whole_slide_processed) ||
+      (summary.wsi && manifest.slide_name &&
+        normalizePath(summary.wsi).split('/').pop() !== manifest.slide_name) ||
+      (grid && (grid.nx !== Number(manifest.image.width) || grid.ny !== Number(manifest.image.height) ||
+        grid.x !== x || grid.y !== y || !Number.isFinite(grid.width) || !Number.isFinite(grid.height) ||
+        grid.width <= 0 || grid.height <= 0))
+    ) return null
+    const counts = [summary.grade_0, summary.grade_1, summary.grade_2, summary.grade_3]
+    const valid = counts.every((n) => Number.isSafeInteger(n) && n >= 0) &&
+      counts.reduce((sum, n) => sum + n, 0) === summary.nuclei
+    return { grid, counts: valid ? counts : null }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Resolve an IHC_YOLO whole-slide output folder using its image_view manifest.
- * Only the archive, point GeoJSON and prediction GeoJSON files are retained;
- * the patch TIFFs and raw CSV outputs are not needed by the website viewer.
+ * Patch TIFFs and raw CSV outputs are not needed by the website viewer.
  */
 export async function prepareYoloWsiImport(entries) {
   const files = Array.from(entries || []).map(getEntry).filter(Boolean)
@@ -70,9 +96,14 @@ export async function prepareYoloWsiImport(entries) {
   }
 
   const archiveFile = findAsset(manifest.image.file)
-  const pointsFile = findAsset(manifest.points_file)
-  const predictionTiles = (manifest.prediction_tiles || [])
+  const pointsFile = findAsset(manifest.points_file || 'points.geojson', false)
+  const predictionTiles = manifest.prediction_tiles
     .map((tile) => {
+      if (!tile?.file || !Array.isArray(tile.origin_grid) || tile.origin_grid.length !== 2 ||
+        !tile.origin_grid.every((value) => Number.isFinite(Number(value))) ||
+        ![tile.width, tile.height].every((value) => Number.isFinite(Number(value)) && value > 0)) {
+        return null
+      }
       const fileObject = findAsset(tile.file, false)
       return fileObject
         ? {
@@ -92,13 +123,22 @@ export async function prepareYoloWsiImport(entries) {
   const tileSize = Number(manifest.image.tile_size)
   const maxLevel = Number(manifest.image.max_level)
   if (
-    !imageWidth ||
-    !imageHeight ||
-    !tileSize ||
+    ![imageWidth, imageHeight, tileSize].every((n) => Number.isSafeInteger(n) && n > 0) ||
     !Number.isInteger(maxLevel) ||
-    maxLevel < 0
+    maxLevel < 0 || maxLevel > 52
   ) {
     throw new Error('IHC_YOLO WSI 清单中的图像金字塔尺寸无效')
+  }
+
+  const summary = await readSummary(findAsset('summary.json', false), manifest)
+  const grid = summary?.grid
+  const origin = manifest.grid_origin_level0 ?? [0, 0]
+  const mpp = manifest.level0_mpp ?? [1, 1]
+  const target = Number(manifest.target_mpp ?? 1)
+  if (!Array.isArray(origin) || origin.length !== 2 || !origin.every(Number.isFinite) ||
+      !Array.isArray(mpp) || mpp.length !== 2 ||
+      ![...mpp, target].every((n) => Number.isFinite(n) && n > 0)) {
+    throw new Error('IHC_YOLO WSI 清单中的坐标原点或像素尺寸无效')
   }
 
   return {
@@ -116,5 +156,15 @@ export async function prepareYoloWsiImport(entries) {
     archiveFile,
     pointsFile,
     predictionTiles,
+    missingContours: manifest.prediction_tiles.length - predictionTiles.length,
+    summaryCounts: summary?.counts ?? null,
+    // The exporter maps pixel centers through the *rounded* prediction grid.
+    // Use its exact inverse where available, including for nonzero ROI origins.
+    pointTransform: {
+      originX: origin[0], originY: origin[1],
+      scaleX: grid ? imageWidth / grid.width : mpp[0] / target,
+      scaleY: grid ? imageHeight / grid.height : mpp[1] / target,
+      width: imageWidth, height: imageHeight,
+    },
   }
 }

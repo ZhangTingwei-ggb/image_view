@@ -11,6 +11,7 @@ import {
   Crosshair,
   RotateCcw,
 } from 'lucide-react'
+import { GRADE_COLORS } from '../utils/annotations'
 
 const STEPS = [
   { key: 'import', title: '导入数据', icon: FolderOpen },
@@ -441,7 +442,7 @@ function DrawStep() {
   return (
     <div className="flex flex-col">
       <p className="text-[10px] leading-5 text-[#8b96a5]">
-        点 CaseStrip 的“Mask”，选“套索”，按住左键沿肿瘤边缘拖一圈，松开自动闭合并涂入 Mask。
+        点顶栏“Mask”，选“套索”，按住左键沿肿瘤边缘拖一圈，松开自动闭合并涂入 Mask。
         在这里沿虚线框选 HE 里的肿瘤：
       </p>
       <Canvas
@@ -512,7 +513,6 @@ function DrawStep() {
 }
 
 /* ---------------- 细胞核分级 ---------------- */
-const GRADE_COLORS = ['#3b82f6', '#facc15', '#a78bfa', '#ef4444']
 const GRADE_LABELS = ['阴', '弱', '中', '强']
 function GradeStep() {
   const cells = useMemo(
@@ -540,7 +540,7 @@ function GradeStep() {
   return (
     <div className="flex flex-col">
       <p className="text-[10px] leading-5 text-[#8b96a5]">
-        选一个等级，然后点细胞核（可拖过多颗）赋级：阴=蓝、弱=黄、中=紫、强=红。
+        选择等级后点击细胞核赋级：阴性蓝、弱阳紫、中阳橙、强阳红。
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {GRADE_LABELS.map((label, index) => (
@@ -595,13 +595,13 @@ function ExportStep() {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-[10px] leading-5 text-[#8b96a5]">
-        顶栏“导出 GeoJSON”导出配准后的 IHC GeoJSON，文件名
+        点顶栏“标注”，再点“导出 GeoJSON”下载配准后的 IHC GeoJSON，文件名
         <code className="mx-1 rounded bg-[#262a30] px-1.5 py-[1px] font-mono text-[9px]">原名_registered.geojson</code>
         ，每个细胞核 Feature 带：
       </p>
       <div className="overflow-hidden rounded-md border border-[#2f3642] bg-[#1b1d22]">
         {[
-          ['ihc_grade', '阴 / weak / moderate / strong'],
+          ['ihc_grade', 'negative / weak / moderate / strong'],
           ['ihc_grade_label', '中文等级名'],
           ['ihc_grade_color', '等级颜色'],
           ['ihc_grade_manual', '是否手动分级'],
@@ -629,7 +629,7 @@ function ExportStep() {
       </pre>
       <p className="text-[9.5px] leading-4 text-[#8b96a5]">
         导入 Mask 的切片组可在 Mask 面板用套索 / 画笔 / 橡皮涂改，
-        再点“导出 Mask”下载灰度二值 PNG（肿瘤 255 / 背景 0）。
+        再点“导出类别”下载类别 PNG（其他 0 / 导管原位癌 1 / 浸润性癌 2）。
       </p>
     </div>
   )
