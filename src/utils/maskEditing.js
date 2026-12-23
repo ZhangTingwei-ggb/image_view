@@ -6,6 +6,8 @@
  * replayed identically on the HE and IHC canvases, regardless of slide size.
  */
 
+import { encodeGrayscalePng } from './grayscalePng.js'
+
 export const MASK_LABELS = Object.freeze([
   {
     key: 'dcis',
@@ -165,28 +167,64 @@ export async function makeTintedMaskUrl(surface, label = 'other') {
   return URL.createObjectURL(blob)
 }
 
-/**
- * Canvas writes RGBA: each RGB channel contains the same 8-bit class value.
- * Other is 0, DCIS is 1, and invasive carcinoma is 2.
- */
-export async function makeClassMaskPng(surface, label = 'other') {
-  const classValue = getMaskLabelMeta(label).classId
-  const canvas = document.createElement('canvas')
-  canvas.width = surface.width
-  canvas.height = surface.height
-  const context = canvas.getContext('2d')
-  const pixels = surface.context.getImageData(0, 0, surface.width, surface.height)
-  for (let index = 0; index < pixels.data.length; index += 4) {
-    const value = pixels.data[index + 3] > 127 ? classValue : 0
-    pixels.data[index] = value
-    pixels.data[index + 1] = value
-    pixels.data[index + 2] = value
-    pixels.data[index + 3] = 255
+/** Assign one subtype only inside the edited mask, never to its background. */
+export function buildClassMaskData(rgba, width, height, label = 'other') {
+  const metadata = MASK_LABELS.find((item) => item.key === label)
+  if (!metadata) throw new Error(`未知 Mask 类别：${label}`)
+  if (
+    !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+    !Number.isSafeInteger(width * height) || rgba?.length !== width * height * 4
+  ) {
+    throw new Error('Mask 尺寸或像素数量无效')
   }
-  context.putImageData(pixels, 0, 0)
-  const blob = await canvasToBlob(canvas)
-  canvas.width = 0
-  canvas.height = 0
+  const pixels = new Uint8Array(width * height)
+  let sourceForegroundPixels = 0
+  for (let index = 0; index < pixels.length; index += 1) {
+    if (rgba[index * 4 + 3] > 127) {
+      pixels[index] = metadata.classId
+      sourceForegroundPixels += 1
+    }
+  }
+  if (metadata.classId !== 0 && sourceForegroundPixels === 0) {
+    throw new Error('已选择癌类型，但 Mask 前景为空；请检查原 Mask 或涂改，不导出错误的全 0 训练标签')
+  }
+
+  const foregroundPixels = metadata.classId === 0 ? 0 : sourceForegroundPixels
+  const backgroundPixels = pixels.length - foregroundPixels
+  const pixelCounts = {}
+  if (backgroundPixels) pixelCounts[0] = backgroundPixels
+  if (foregroundPixels) pixelCounts[metadata.classId] = foregroundPixels
+  return {
+    pixels,
+    metadata: {
+      class_id: metadata.classId,
+      class_name: metadata.label,
+      width,
+      height,
+      foreground_pixels: foregroundPixels,
+      background_pixels: backgroundPixels,
+      source_foreground_pixels: sourceForegroundPixels,
+      source_background_pixels: pixels.length - sourceForegroundPixels,
+      pixel_counts: pixelCounts,
+      training_eligible: foregroundPixels > 0,
+      exclusion_reason: foregroundPixels > 0 ? null : 'other_or_unlabeled',
+      warnings: foregroundPixels === pixels.length
+        ? ['原 Mask 全为前景，导出保留原状，未人为添加背景']
+        : [],
+    },
+  }
+}
+
+export async function makeClassMaskExport(surface, label = 'other') {
+  const { data } = surface.context.getImageData(0, 0, surface.width, surface.height)
+  const { pixels, metadata } = buildClassMaskData(data, surface.width, surface.height, label)
+  const blob = await encodeGrayscalePng(pixels, surface.width, surface.height)
+  return { blob, metadata }
+}
+
+/** Background/other = 0, DCIS foreground = 1, invasive foreground = 2. */
+export async function makeClassMaskPng(surface, label = 'other') {
+  const { blob } = await makeClassMaskExport(surface, label)
   return blob
 }
 

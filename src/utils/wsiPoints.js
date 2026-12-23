@@ -1,5 +1,8 @@
 export const CELL_SIZE = 128
 const CHUNK_BYTES = 512 * 1024
+const PACKED_MAGIC = 'PAWSPT01'
+const PACKED_HEADER_BYTES = 12
+const PACKED_RECORD_BYTES = 9
 
 export function wsiGrade(properties) {
   const value = properties?.measurements?.grade ?? properties?.grade
@@ -33,7 +36,36 @@ function lastSeparator(text) {
 // The slide exporter writes a FeatureCollection with one point per line.
 // Keep just the trailing incomplete feature between reads; JSON.parse never
 // needs a string or an object graph the size of the original slide.
-export async function readPointBatches(file, consume, onProgress, chunkBytes = CHUNK_BYTES) {
+export async function readPointBatches(
+  file, consume, onProgress, chunkBytes = CHUNK_BYTES, consumePacked,
+) {
+  const headerBytes = await file.slice(0, PACKED_HEADER_BYTES).arrayBuffer()
+  const packedHeader = new Uint8Array(headerBytes)
+  const magic = new TextDecoder().decode(packedHeader.subarray(0, 8))
+  if (magic === PACKED_MAGIC) {
+    if (packedHeader.byteLength !== PACKED_HEADER_BYTES) throw new Error('核坐标文件头不完整')
+    const view = new DataView(headerBytes)
+    const count = view.getUint32(8, true)
+    const expectedSize = PACKED_HEADER_BYTES + count * PACKED_RECORD_BYTES
+    if (!Number.isSafeInteger(expectedSize) || file.size !== expectedSize) {
+      throw new Error('核坐标二进制文件大小无效')
+    }
+    if (!consumePacked) throw new Error('当前查看器不支持二进制核坐标')
+    const recordsPerChunk = Math.max(1, Math.floor(chunkBytes / PACKED_RECORD_BYTES))
+    const recordsPerRead = recordsPerChunk
+    let recordOffset = 0
+    while (recordOffset < count) {
+      const records = Math.min(recordsPerRead, count - recordOffset)
+      const start = PACKED_HEADER_BYTES + recordOffset * PACKED_RECORD_BYTES
+      const bytes = await file.slice(start, start + records * PACKED_RECORD_BYTES).arrayBuffer()
+      consumePacked(new Uint8Array(bytes))
+      recordOffset += records
+      onProgress?.((PACKED_HEADER_BYTES + recordOffset * PACKED_RECORD_BYTES) / file.size)
+    }
+    if (count === 0) onProgress?.(1)
+    return
+  }
+
   let header = ''
   let remainder = ''
   let lineFormat = false
@@ -95,6 +127,21 @@ export class WsiPointIndex {
     this.counts = [0, 0, 0, 0]
   }
 
+  addPoint(x, y, grade) {
+    const { width, height } = this.transform
+    if (!(Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 &&
+      x < width && y < height && Number.isInteger(grade) && grade >= 0 && grade <= 3)) return
+    const key = Math.floor(y / CELL_SIZE) * this.columns + Math.floor(x / CELL_SIZE)
+    let cell = this.cells.get(key)
+    if (!cell) {
+      cell = { points: [], counts: [0, 0, 0, 0] }
+      this.cells.set(key, cell)
+    }
+    cell.points.push(x, y, grade)
+    cell.counts[grade]++
+    this.counts[grade]++
+  }
+
   add(features) {
     const { originX, originY, scaleX, scaleY, width, height } = this.transform
     for (const feature of features) {
@@ -105,16 +152,21 @@ export class WsiPointIndex {
       const x = gridCoordinate(sourceX, originX, scaleX)
       const y = gridCoordinate(sourceY, originY, scaleY)
       if (!(x >= 0 && y >= 0 && x < width && y < height)) continue
-      const key = Math.floor(y / CELL_SIZE) * this.columns + Math.floor(x / CELL_SIZE)
-      let cell = this.cells.get(key)
-      if (!cell) {
-        cell = { points: [], counts: [0, 0, 0, 0] }
-        this.cells.set(key, cell)
-      }
-      const grade = wsiGrade(feature.properties)
-      cell.points.push(x, y, grade)
-      cell.counts[grade]++
-      this.counts[grade]++
+      this.addPoint(x, y, wsiGrade(feature.properties))
+    }
+  }
+
+  addPacked(records) {
+    if (records.length % PACKED_RECORD_BYTES !== 0) {
+      throw new Error('核坐标二进制记录不完整')
+    }
+    const view = new DataView(records.buffer, records.byteOffset, records.byteLength)
+    for (let offset = 0; offset < records.byteLength; offset += PACKED_RECORD_BYTES) {
+      const x = view.getUint32(offset, true) + 0.5
+      const y = view.getUint32(offset + 4, true) + 0.5
+      const grade = view.getUint8(offset + 8)
+      if (grade > 3) throw new Error('核坐标分级值无效')
+      this.addPoint(x, y, grade)
     }
   }
 

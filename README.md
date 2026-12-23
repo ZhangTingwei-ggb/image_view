@@ -26,7 +26,7 @@ npm run preview
 ## 浏览与标注技术栈
 
 - **界面**：React 19、Vite、Tailwind CSS，图标来自 Lucide。
-- **WSI 浏览**：IHC_YOLO 预先生成多分辨率 JPEG 金字塔及索引。浏览器通过 Leaflet `CRS.Simple` 管理平移和缩放，用 `File.slice()` 从本地 `wsi_pyramid.bin` 读取视口所需图块。Web Worker 分块读取核坐标、建立统计索引，并用 OffscreenCanvas 按区域绘制预测轮廓。平移时复用已绘制的图块，快速缩放后优先处理当前视野。
+- **WSI 浏览**：IHC_YOLO 预先生成多分辨率 JPEG 金字塔及索引。浏览器通过 Leaflet `CRS.Simple` 管理平移和缩放，用 `File.slice()` 从本地 `wsi_pyramid.bin` 读取视口所需图块。Web Worker 分块读取紧凑 `points.bin`（也兼容旧版 `points.geojson`），建立统计索引，并用 OffscreenCanvas 按区域绘制预测轮廓。平移时复用已绘制的图块，快速缩放后优先处理当前视野。
 - **HE / IHC patch 标注**：Web Worker 解码 TIFF，Leaflet 叠加图像与 SVG 细胞核轮廓，Canvas 2D 处理 Mask 涂改。手动分级、Mask 类别与笔迹按切片组保存在 IndexedDB。全片模式用于查看推理结果，手动编辑请导入对应 patch。
 
 ## 导入数据
@@ -49,9 +49,9 @@ npm run preview
 .../20260924_gd_he_ihc/test/image_all
 ```
 
-IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级目录自动识别** 导入，或直接拖入应用。低倍显示切片原图，放大后按需显示预测核轮廓。请保留输出中的 `image_view_wsi.json`、`wsi_pyramid.bin`、`points.geojson` 和 `image_patch_*/ihc_geo/`；旧版输出需重新运行 WSI 推理生成深度缩放金字塔。
+IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级目录自动识别** 导入，或直接拖入应用。低倍显示切片原图，放大后按需显示预测核轮廓。请保留输出中的 `image_view_wsi.json`、`wsi_pyramid.bin`、`points.bin` 和 `contours.bin`；旧版输出中的 `points.geojson` 与 `image_patch_*/ihc_geo/` 仍可读取。旧版结果若缺少金字塔，需重新运行 WSI 推理。
 
-建议保留同目录的 `summary.json`。打开时可以先查看推理汇总及切片图像，核坐标读取进度显示在底栏。没有可用的汇总文件时，等核坐标读取完成后显示统计。若缺少 `points.geojson`，仍可查看原图、已有轮廓和有效的推理汇总，当前视野统计不可用。
+建议保留同目录的 `summary.json`。打开时可以先查看推理汇总及切片图像，核坐标读取进度显示在底栏。没有可用的汇总文件时，等核坐标读取完成后显示统计。若缺少 `points.bin` 或旧版 `points.geojson`，仍可查看原图、已有轮廓和有效的推理汇总，当前视野统计不可用。
 
 切割流程输出的整个 `out/` 根目录也可以直接导入。左侧目录会按 `out/<case>/` 切换病例，每个 case 下的 `he / ihc / mask / he_geo / ihc_geo / viewer_geo` 会自动归组：
 
@@ -269,7 +269,7 @@ export function longestCommonPrefix(strings = []) {
 
 - 右侧面板默认显示 **全片** 总核数、四级数量及占比、阳性率（1+、2+、3+ 合计占全部细胞核的比例）。局部推理时显示 **整个 ROI**，仅涵盖推理区域。窄屏可点切片标题栏右侧的图表图标展开。
 - **当前视野** 在平移、缩放或调整窗口大小后更新，按核中心是否落入画布范围计数。空视野显示 0 个核，阳性率显示为 `—`。隐藏核轮廓不会改变统计。
-- `points.geojson` 仅用于统计。每个核按其中心坐标和等级计数一次，轮廓跨图块也不会重复计算。若与 `summary.json` 的计数不同，底栏会提示。
+- `points.bin`（旧输出为 `points.geojson`）用于视野统计。每个核按其中心坐标和等级计数一次，轮廓跨图块也不会重复计算。若与 `summary.json` 的计数不同，底栏会提示。
 - 建议用支持 Web Worker 和 OffscreenCanvas 的新版浏览器打开大切片。缺少这些功能时会改用页面内的 Canvas 分块绘制，首次加载和浏览密集轮廓可能稍慢。
 - WSI 使用推理文件中已有的分级，显示配色与下方 PATCH 表格一致。浏览和切换统计范围不会修改推理文件。
 
@@ -298,8 +298,10 @@ export function longestCommonPrefix(strings = []) {
 - 套索：松开后填充为肿瘤；画笔：按“笔刷”半径（图像像素）涂抹肿瘤，按住 Alt 临时擦除；橡皮：擦除回背景。
 - 工具默认停在 **浏览**，用它拖动平移画面；套索 / 画笔 / 橡皮只负责编辑，橡皮在 Mask 外按下也只是擦除（不改变背景），不再有平移覆盖。
 - 每次涂改与撤销 / 重做 / 清空共用当前切片组的历史；**清空涂改** 会把 Mask 恢复为导入时的样子，不影响细胞核分级。
-- **导出类别** 下载与原 Mask 同尺寸的类别 PNG，包含全部涂改，不受叠加透明度影响。Mask 外像素和“其他”均为 `0`，导管原位癌为 `1`，浸润性癌为 `2`。浏览器输出的 PNG 在 R、G、B 三个通道中写入相同的类别值；训练时读取其中任一通道，忽略 Alpha。
-- **批量导出** 将当前数据集中有 Mask 的切片组打包为 ZIP，分别放入 `mask/`（类别 PNG）、`he/` 和 `ihc/` patch，并用 `labels.json` 记录配对路径与类别。
+- **导出类别** 下载与原 Mask 同尺寸的**单通道 8 位灰度 PNG**（不是 RGB/RGBA），包含全部涂改，不受叠加透明度影响。只把 Mask 前景设为导管原位癌 `1` 或浸润性癌 `2`，背景保持 `0`，不会把整张 patch 填成所选癌类型。数值 `1`、`2` 在普通看图软件中接近黑色，不代表没有前景。
+- **其他不用于分型训练**：拿不准、混合类型和未选择类别的切片仍导出全 `0` PNG。不要把这些全 `0` 标签当作正常组织/阴性训练样本；只使用含 `1` 或 `2` 的标签。
+- **批量导出** 将当前数据集中有 Mask 的切片组打包为 ZIP，分别放入 `mask/`、`he/` 和 `ihc/` patch。`labels.json`（格式版本 2）记录配对路径、类别、`pixel_counts`、导出标签的 `foreground_pixels` / `background_pixels`、涂改后二值 Mask 的 `source_foreground_pixels` / `source_background_pixels`，以及 `training_eligible`、`exclusion_reason` 和 `warnings`。`summary` 汇总两种癌和排除数量。训练时筛选 `training_eligible === true`，并核对对应图像路径；该标记不代表医生审核过分割边界。
+- **异常检查**：已选原位癌/浸润癌但前景为空时，单张导出报错，批量导出跳过并写入 `skipped`，不生成错误的全 `0` 癌标签。原 Mask 若全为前景则保留原状，在 `warnings` 记录没有背景，不人为造背景。导出需要支持 `CompressionStream` 的现代浏览器。
 - Mask 模式下按 `↑ / ↓` 切换上一组 / 下一组。
 - 涂改按数据集 + 切片组保存在 IndexedDB，重新导入同一数据集后可继续编辑。
 - 叠加视图可以查看 Mask。此时打开 Mask 工具栏，或选择套索、画笔、橡皮会自动切回 2 View。绘制操作仅修改 Mask。

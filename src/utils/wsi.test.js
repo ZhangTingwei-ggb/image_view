@@ -19,6 +19,50 @@ const point = (x, y, grade) => ({
 const collection = (features) => ({ type: 'FeatureCollection', features })
 const transform = { originX: 0, originY: 0, scaleX: 1, scaleY: 1, width: 512, height: 512 }
 const bounds = { left: 0, top: 0, right: 256, bottom: 256 }
+function packedPoints(records) {
+  const bytes = new Uint8Array(12 + records.length * 9)
+  bytes.set(new TextEncoder().encode('PAWSPT01'))
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, records.length, true)
+  records.forEach(([x, y, grade], index) => {
+    const offset = 12 + index * 9
+    view.setUint32(offset, x, true)
+    view.setUint32(offset + 4, y, true)
+    view.setUint8(offset + 8, grade)
+  })
+  return bytes
+}
+function packedContourTile(features, coordinateWidth = 2) {
+  const ringCount = features.reduce((sum, feature) => sum + feature.rings.length, 0)
+  const pointCount = features.reduce((sum, feature) =>
+    sum + feature.rings.reduce((rings, ring) => rings + ring.length, 0), 0)
+  const bytes = new Uint8Array(16 + features.length * 3 + ringCount * 4 + pointCount * coordinateWidth * 2)
+  bytes.set(new TextEncoder().encode('PAWSCN01'))
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, features.length, true)
+  view.setUint8(12, coordinateWidth)
+  let offset = 16
+  for (const feature of features) {
+    view.setUint8(offset, feature.grade)
+    view.setUint16(offset + 1, feature.rings.length, true)
+    offset += 3
+    for (const ring of feature.rings) {
+      view.setUint32(offset, ring.length, true)
+      offset += 4
+      for (const [x, y] of ring) {
+        if (coordinateWidth === 2) {
+          view.setUint16(offset, x, true)
+          view.setUint16(offset + 2, y, true)
+        } else {
+          view.setUint32(offset, x, true)
+          view.setUint32(offset + 4, y, true)
+        }
+        offset += coordinateWidth * 2
+      }
+    }
+  }
+  return bytes
+}
 
 test('WSI and PATCH use the same four colors without changing grade keys', () => {
   assert.deepEqual(GRADE_COLORS, ['#3b82f6', '#a78bfa', '#ffa100', '#ef4444'])
@@ -74,6 +118,31 @@ test('ROI import uses the rounded grid for exact center coordinates, even withou
   assert.deepEqual(index.countsIn({ ...field, left: 0, right: 301.5 }), [0, 0, 0, 0])
 })
 
+test('version 2 WSI manifests resolve the compact point file and PathoAlign contour paths', async () => {
+  const compact = new Blob([packedPoints([[7, 11, 2]])])
+  const contour = new Blob(['archive-contours'])
+  const config = {
+    ...manifest,
+    version: 2,
+    points_file: 'points.bin',
+    points_format: 'pathoalign-packed-v1',
+    prediction_tiles: [{
+      file: 'contours.bin', offset: 3, length: 8, origin_grid: [0, 0], width: 500, height: 500,
+    }],
+  }
+  const slide = await prepareYoloWsiImport([
+    { path: 'run/image_view_wsi.json', file: { name: 'image_view_wsi.json', text: async () => JSON.stringify(config) } },
+    { path: 'run/image.bin', file: new Blob(['image']) },
+    { path: 'run/points.bin', file: compact },
+    { path: 'run/contours.bin', file: contour },
+  ])
+  assert.equal(slide.pointsFile, compact)
+  assert.equal(slide.predictionTiles.length, 1)
+  assert.equal(slide.predictionTiles[0].fileObject, contour)
+  assert.equal(slide.predictionTiles[0].offset, 3)
+  assert.equal(slide.predictionTiles[0].length, 8)
+})
+
 test('stale summaries and impossible counts are ignored; missing summary falls back to MPP', async () => {
   for (const override of [
     { stain: 'PR' }, { whole_slide_processed: true }, { mode: 'patch' },
@@ -114,6 +183,54 @@ test('streaming GeoJSON handles split UTF-8, escapes, nested arrays and exporter
       assert.equal(progress.at(-1), 1)
     }
   }
+})
+
+test('packed point files stream in record-aligned chunks and match GeoJSON viewport counts', async () => {
+  const records = [
+    [0, 0, 0], [127, 128, 1], [255, 255, 2], [256, 384, 3], [511, 511, 1],
+  ]
+  const bytes = packedPoints(records)
+  const batches = []
+  const progress = []
+  await readPointBatches(
+    new Blob([bytes]), () => assert.fail('packed points must not parse as GeoJSON'),
+    (value) => progress.push(value), 18,
+    (batch) => batches.push(Array.from(batch)),
+  )
+  assert.equal(batches.length, 3)
+  assert.deepEqual(batches.flatMap((batch) => {
+    const values = []
+    for (let offset = 0; offset < batch.length; offset += 9) {
+      const view = new DataView(new Uint8Array(batch).buffer)
+      values.push([view.getUint32(offset, true), view.getUint32(offset + 4, true), view.getUint8(offset + 8)])
+    }
+    return values
+  }), records)
+  assert.equal(progress.at(-1), 1)
+
+  const geo = new WsiPointIndex(transform)
+  const packed = new WsiPointIndex(transform)
+  geo.add(records.map(([x, y, grade]) => point(x + 0.5, y + 0.5, grade)))
+  for (const batch of batches) packed.addPacked(new Uint8Array(batch))
+  assert.deepEqual(packed.counts, geo.counts)
+  for (const viewport of [
+    { left: 0, top: 0, right: 256, bottom: 256 },
+    { left: 120, top: 120, right: 400, bottom: 430 },
+    { left: 256, top: 256, right: 512, bottom: 512 },
+  ]) {
+    assert.deepEqual(packed.countsIn(viewport), geo.countsIn(viewport))
+  }
+})
+
+test('packed point files reject truncated payloads and invalid grade values', async () => {
+  const truncated = packedPoints([[1, 2, 3]]).slice(0, -1)
+  await assert.rejects(readPointBatches(new Blob([truncated]), () => {}, null, 18, () => {}), /大小无效/)
+  const invalidGrade = packedPoints([[1, 2, 4]])
+  const index = new WsiPointIndex(transform)
+  await assert.rejects(
+    readPointBatches(new Blob([invalidGrade]), () => {}, null, 18, (batch) => index.addPacked(batch)),
+    /分级值无效/,
+  )
 })
 
 test('empty collections work; corrupt, incomplete and non-collection inputs fail', async () => {
@@ -228,6 +345,49 @@ test('contour cache evicts complete file names beyond 48 files and reuses recent
   await render([files.at(-1), files[0]])
   assert.equal(reads.length, 66)
   assert.equal(reads.at(-1), 0)
+  overlay.close()
+})
+
+test('packed contour archive reads indexed ranges independently in the overlay worker', async (t) => {
+  const first = packedContourTile([{ grade: 1, rings: [[[10, 10], [40, 10], [40, 40], [10, 40]]] }])
+  const second = packedContourTile(
+    [{ grade: 3, rings: [[[70, 70], [100, 70], [100, 100], [70, 100]]] }], 4,
+  )
+  const archive = new Blob([first, second])
+  const tileFiles = [
+    { file: 'contours.bin', offset: 0, length: first.length, origin_grid: [0, 0], fileObject: archive },
+    { file: 'contours.bin', offset: first.length, length: second.length, origin_grid: [0, 0], fileObject: archive },
+  ]
+  const originalPath2D = globalThis.Path2D
+  globalThis.Path2D = class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  }
+  t.after(() => {
+    if (originalPath2D) globalThis.Path2D = originalPath2D
+    else delete globalThis.Path2D
+  })
+  const strokes = []
+  const ctx = { scale() {}, translate() {}, stroke() { strokes.push(this.strokeStyle) } }
+  let resolveRender
+  const overlay = createWsiOverlay((message) => {
+    if (message.type === 'tile') resolveRender(message)
+  }, () => ({ getContext: () => ctx }))
+  overlay.receive({ type: 'open', file: null, transform, colors: GRADE_COLORS })
+  for (const [index, contour] of tileFiles.entries()) {
+    let resolve
+    const rendered = new Promise((done) => { resolve = done })
+    resolveRender = resolve
+    overlay.receive({
+      type: 'tile',
+      tile: { key: `packed-${index}`, zoom: 0, ratio: 1, bounds: { left: 0, top: 0, right: 128, bottom: 128 } },
+      files: [contour],
+    })
+    const result = await rendered
+    assert.equal(result.error, undefined)
+  }
+  assert.deepEqual(strokes, [GRADE_COLORS[1], GRADE_COLORS[3]])
   overlay.close()
 })
 

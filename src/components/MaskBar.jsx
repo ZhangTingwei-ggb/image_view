@@ -14,7 +14,9 @@ const TOOLS = [
 const LABELS = MASK_LABELS.map(({ key, label, color, shortcut }) => ({
   key, color, shortcut,
   label: label.replace(/区域$/, ''),
-  title: `将整张 Mask 标为${label}（快捷键 ${shortcut}）`,
+  title: key === 'other'
+    ? `不确定或混合类型：导出全 0，不用于分型训练（快捷键 ${shortcut}）`
+    : `仅将 Mask 前景标为${label}，背景保持 0（快捷键 ${shortcut}）`,
 }))
 
 export default function MaskBar({
@@ -53,7 +55,7 @@ export default function MaskBar({
           className="bar-button bar-export"
           onClick={onExportTrainingMask}
           disabled={!canExportTrainingMask}
-          title="导出当前类别 PNG：其他 0，导管原位癌 1，浸润性癌 2"
+          title="导出单通道 PNG：背景 0，原位癌前景 1，浸润癌前景 2；其他全 0，不用于分型训练"
           aria-label="导出当前类别 Mask"
         >
           <Download />
@@ -66,7 +68,7 @@ export default function MaskBar({
           disabled={!batchMaskCount || Boolean(progress)}
           title={progress
             ? `正在导出 Mask：${progress}`
-            : `打包 ${batchMaskCount} 组类别 PNG、HE / IHC 原图和 labels.json`}
+            : `打包 ${batchMaskCount} 组单通道类别 PNG、HE / IHC 原图和像素统计清单；其他全 0，不用于分型训练`}
           aria-label={`批量导出全部 Mask，共 ${batchMaskCount} 张`}
         >
           {progress ? <Loader2 className="animate-spin" /> : <Download />}

@@ -66,9 +66,8 @@ import {
   createBinaryMaskSurface,
   downloadBlob,
   downloadPngBlob,
-  getMaskLabelMeta,
   MASK_LABELS,
-  makeClassMaskPng,
+  makeClassMaskExport,
 } from './utils/maskEditing'
 import { buildMaskZip } from './utils/maskDatasetExport'
 import { useEditedMask } from './hooks/useEditedMask'
@@ -886,15 +885,17 @@ export default function App() {
       return
     }
     try {
-      const blob = await makeClassMaskPng(editedMask.surface, maskLabel)
+      const { blob, metadata } = await makeClassMaskExport(editedMask.surface, maskLabel)
       const baseName = selectedGroup.mask.name.replace(/\.[^.]+$/, '') || 'mask'
       const name = `${baseName}_class.png`
       downloadPngBlob(blob, name)
-      const { classId, label: className } = getMaskLabelMeta(maskLabel)
+      const trainingNote = metadata.training_eligible
+        ? `前景 ${metadata.foreground_pixels} px，背景 ${metadata.background_pixels} px`
+        : '全 0：其他或未分型，不用于分型训练'
       pushToast(
         '训练类别 Mask 已导出',
-        'success',
-        `${name} · 类别 ${classId}（${className}）`,
+        !metadata.training_eligible || metadata.warnings.length ? 'warning' : 'success',
+        `${name} · 单通道 · ${trainingNote}${metadata.warnings.length ? `；${metadata.warnings.join('；')}` : ''}`,
       )
     } catch (error) {
       pushToast(
@@ -956,12 +957,11 @@ export default function App() {
           surface = await createBinaryMaskSurface(decodedImage.url)
           applyMaskOperations(surface, annotations?.maskOps || [])
           const label = annotations?.maskLabel || 'other'
-          const metadata = getMaskLabelMeta(label)
           const caseName = safeName(group.label || group.fullLabel)
           const maskName = safeName(sourceName.replace(/\.[^.]+$/, ''))
           const entryPrefix = `${String(index + 1).padStart(4, '0')}_${caseName}__${maskName}`
           const fileName = `mask/${entryPrefix}_class.png`
-          const blob = await makeClassMaskPng(surface, label)
+          const { blob, metadata } = await makeClassMaskExport(surface, label)
           zipEntries.push({ name: fileName, blob })
           const heFileName = group.he?.file
             ? `he/${entryPrefix}__${safeName(group.he.name)}`
@@ -981,10 +981,7 @@ export default function App() {
             file: fileName,
             he_patch: heFileName,
             ihc_patch: ihcFileName,
-            class_id: metadata.classId,
-            class_name: metadata.label,
-            width: surface.width,
-            height: surface.height,
+            ...metadata,
           })
         } catch (error) {
           skippedMasks.push({
@@ -1010,15 +1007,30 @@ export default function App() {
         throw new Error('所有 Mask 均无法读取，未生成导出文件')
       }
 
+      const trainingMaskCount = exportedMasks.filter((mask) => mask.training_eligible).length
+      const warningMaskCount = exportedMasks.filter((mask) => mask.warnings.length).length
+      const excludedMaskCount = exportedMasks.length - trainingMaskCount
       const manifest = {
         format: 'pathoalign-mask-segmentation',
-        version: 1,
+        version: 2,
         dataset: dataset.name,
+        png_encoding: { bit_depth: 8, color_type: 0, channels: 1, dtype: 'uint8' },
         pixel_encoding: {
+          background: 0,
           other: 0,
           ductal_carcinoma_in_situ: 1,
           invasive_carcinoma: 2,
-          note: 'Mask 外的像素也编码为 0；不单独编码背景。',
+          note: '只将 Mask 前景赋为 1 或 2，背景保持 0；其他或未分型的 PNG 全为 0，不用于分型训练。',
+        },
+        training_policy: '仅使用 training_eligible 为 true 的标签（含 1 或 2）；其他/未分型的全 0 标签不作阴性训练样本。此标记只检查类别和像素，不代表医生审核了分割边界。',
+        summary: {
+          exported_masks: exportedMasks.length,
+          training_eligible_masks: trainingMaskCount,
+          other_or_unlabeled_masks: excludedMaskCount,
+          dcis_masks: exportedMasks.filter((mask) => mask.class_id === 1).length,
+          invasive_masks: exportedMasks.filter((mask) => mask.class_id === 2).length,
+          skipped_masks: skippedMasks.length,
+          masks_with_warnings: warningMaskCount,
         },
         masks: exportedMasks,
         skipped: skippedMasks,
@@ -1033,8 +1045,8 @@ export default function App() {
       downloadBlob(archive, `${safeName(dataset.name)}_masks_training.zip`)
       pushToast(
         'Mask 批量导出完成',
-        skippedMasks.length ? 'warning' : 'success',
-        `ZIP 内包含 ${exportedMasks.length} 组 Mask / HE / IHC patch，跳过 ${skippedMasks.length} 张 Mask；labels.json 记录类别和文件对应关系`,
+        skippedMasks.length || warningMaskCount ? 'warning' : 'success',
+        `导出 ${exportedMasks.length} 组，分型可用 ${trainingMaskCount} 组，其他/未分型 ${excludedMaskCount} 组不训练；跳过 ${skippedMasks.length} 张异常 Mask，${warningMaskCount} 张有警告。像素统计见 labels.json`,
       )
     } catch (error) {
       pushToast(

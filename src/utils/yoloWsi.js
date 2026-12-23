@@ -77,7 +77,7 @@ export async function prepareYoloWsiImport(entries) {
   }
   if (
     manifest?.format !== 'pathoalign-wsi' ||
-    manifest?.version !== 1 ||
+    ![1, 2].includes(manifest?.version) ||
     !manifest?.image ||
     !manifest.image.tiles ||
     typeof manifest.image.tiles !== 'object' ||
@@ -105,11 +105,19 @@ export async function prepareYoloWsiImport(entries) {
         return null
       }
       const fileObject = findAsset(tile.file, false)
+      const hasRange = tile.offset != null || tile.length != null
+      const offset = hasRange ? Number(tile.offset) : null
+      const length = hasRange ? Number(tile.length) : null
+      if (hasRange && (!Number.isSafeInteger(offset) || offset < 0 ||
+        !Number.isSafeInteger(length) || length <= 0 ||
+        (fileObject && offset + length > fileObject.size))) return null
       return fileObject
         ? {
             ...tile,
             file: tile.file,
             fileObject,
+            offset,
+            length,
             origin_grid: tile.origin_grid.map(Number),
             width: Number(tile.width),
             height: Number(tile.height),
