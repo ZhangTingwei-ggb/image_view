@@ -106,8 +106,8 @@ const SECTIONS = [
     items: [
       '标注 → 导出 GeoJSON：应用当前 IHC 标测偏移，保留细胞核分级和 DAB 阈值。',
       '导出类别：与原 Mask 同尺寸的单通道 PNG，只把涂改后前景设为 1（原位癌）或 2（浸润癌），背景保持 0。',
-      '批量导出：ZIP 内含 mask / he / ihc 三个文件夹与 labels.json，记录每张的前景/背景像素数、像素值计数及 training_eligible（是否可用于分型训练）。',
-      '“其他”或未分型的 PNG 全为 0，training_eligible 为 false；不要当阴性训练样本。已选癌类型但前景为空的 Mask 不导出，批量时记录在 skipped。全前景 Mask 保持原状并记录警告。HE / IHC 按原图导出。',
+      '批量导出：ZIP 内含 mask 文件夹与 labels.json、labels.csv，任务模式可恢复进度，默认不附原图，记录每张的前景/背景像素数、像素值计数及 training_eligible（是否可用于分型训练）。',
+      '“其他”或未分型的 PNG 全为 0，training_eligible 为 false；不要当阴性训练样本。已选癌类型但前景为空的 Mask 不导出，批量时记录在 skipped。全前景 Mask 保持原状并记录警告。',
     ],
   },
 ]

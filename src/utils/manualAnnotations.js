@@ -5,6 +5,7 @@ export const EMPTY_GROUP_ANNOTATIONS = Object.freeze({
   grades: {},
   maskOps: [],
   maskLabel: 'other',
+  maskReviewed: false,
 })
 
 const HISTORY_LIMIT = 40
@@ -21,6 +22,8 @@ function cloneGroup(group) {
     grades: { ...(group.grades || {}) },
     maskOps: cloneValue(Array.isArray(group.maskOps) ? group.maskOps : []),
     maskLabel: group.maskLabel || 'other',
+    maskReviewed: group.maskReviewed === true ||
+      (group.maskReviewed === undefined && ['dcis', 'invasive'].includes(group.maskLabel)),
   }
 }
 
@@ -32,11 +35,13 @@ function ensureGroup(state, groupId) {
 function normalizeHydratePayload(payload) {
   if (!payload) return null
   const maskOps = Array.isArray(payload.maskOps) ? payload.maskOps : []
+  const maskReviewed = cloneGroup(payload).maskReviewed
   if (payload.region) {
     return {
       region: payload.region,
       grades: payload.grades || {},
       maskOps,
+      maskReviewed,
       maskLabel: payload.maskLabel || 'other',
     }
   }
@@ -46,6 +51,7 @@ function normalizeHydratePayload(payload) {
       region: null,
       grades: payload.grades || {},
       maskOps,
+      maskReviewed,
       maskLabel: payload.maskLabel || 'other',
     }
   }
@@ -57,6 +63,7 @@ function normalizeHydratePayload(payload) {
     region,
     grades: payload.grades || {},
     maskOps,
+    maskReviewed,
     maskLabel: payload.maskLabel || 'other',
   }
 }
@@ -162,16 +169,30 @@ export function manualAnnotationsReducer(state, action) {
       const { groupId, label } = action
       if (!groupId || !['other', 'dcis', 'invasive'].includes(label)) return state
       const current = ensureGroup(state, groupId)
-      if (current.maskLabel === label) return state
+      if (current.maskLabel === label && current.maskReviewed) return state
       const history = pushHistory(state, groupId)
       return {
         ...state,
         byGroup: {
           ...state.byGroup,
-          [groupId]: { ...current, maskLabel: label },
+          [groupId]: { ...current, maskLabel: label, maskReviewed: true },
         },
         history,
       }
+    }
+
+    case 'restore-masks': {
+      let next = state
+      for (const { groupId, payload } of action.records) {
+        const current = ensureGroup(next, groupId)
+        next = {
+          byGroup: { ...next.byGroup, [groupId]: { ...current,
+            maskLabel: payload.maskLabel, maskReviewed: payload.maskReviewed,
+            maskOps: cloneValue(payload.maskOps) } },
+          history: pushHistory(next, groupId),
+        }
+      }
+      return next
     }
 
     case 'grade-start': {
@@ -254,7 +275,7 @@ export function manualAnnotationsReducer(state, action) {
         !current.region &&
         !Object.keys(current.grades).length &&
         !(current.maskOps || []).length &&
-        (current.maskLabel || 'other') === 'other'
+        (current.maskLabel || 'other') === 'other' && !current.maskReviewed
       ) {
         return state
       }
@@ -268,6 +289,7 @@ export function manualAnnotationsReducer(state, action) {
             grades: {},
             maskOps: [],
             maskLabel: 'other',
+            maskReviewed: false,
           },
         },
         history,

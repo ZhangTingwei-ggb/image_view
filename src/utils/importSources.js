@@ -1,5 +1,6 @@
 import { getExtension, FILE_ROLE } from './grouping'
 import { inferAnnotationSide, inferImageRole } from './files'
+import { PACKAGE_METADATA_FILES } from './annotationPackage.js'
 
 export const IMPORT_SLOT_KEYS = {
   HE_IMAGES: 'heImages',
@@ -84,6 +85,7 @@ export async function collectDroppedEntries(dataTransfer) {
 export function classifyImportEntry(entry) {
   const file = entry?.file
   if (!file) return null
+  if (PACKAGE_METADATA_FILES.has(file.name)) return null
   const path = entry.path || file.webkitRelativePath || file.name
   const extension = getExtension(file.name)
   const pathAwareFile = {

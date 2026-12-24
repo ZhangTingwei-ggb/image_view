@@ -576,7 +576,7 @@ function Sidebar({
               onClick={onRestoreDemo}
               className="text-[#7f9cc7] transition-colors hover:text-[#adc8ef]"
             >
-              恢复演示
+              {import.meta.env.DOCTOR ? '选择 01_标注数据' : '恢复演示'}
             </button>
           )}
         </div>

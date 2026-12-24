@@ -34,6 +34,7 @@ function openDatabase() {
 /** Stable identity for a dataset across re-imports of the same files. */
 export function getDatasetStorageKey(dataset) {
   if (!dataset) return null
+  if (dataset.annotationTask?.task_id) return `task::${dataset.annotationTask.task_id}`
   const signature = (dataset.files || [])
     .map((file) =>
       [file.path || file.name || '', file.size || 0, file.lastModified || 0].join(':'),
@@ -125,7 +126,8 @@ export async function saveGroupAnnotation(datasetKey, groupKey, payload) {
       resolve(false)
       return
     }
-    request.onsuccess = () => resolve(true)
+    request.transaction.oncomplete = () => resolve(true)
+    request.transaction.onabort = () => resolve(false)
     request.onerror = () => resolve(false)
   })
 }

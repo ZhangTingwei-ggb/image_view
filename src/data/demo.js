@@ -57,10 +57,10 @@ function createDemoFiles() {
 }
 
 export function createDemoDataset() {
-  const files = createDemoFiles()
+  const files = import.meta.env.DOCTOR ? [] : createDemoFiles()
   const grouped = groupFiles(files)
   return {
-    name: '演示切片数据集',
+    name: import.meta.env.DOCTOR ? '请拖入 01_标注数据' : '演示切片数据集',
     source: 'demo',
     files,
     ...grouped,

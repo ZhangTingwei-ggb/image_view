@@ -68,7 +68,7 @@ export default function MaskBar({
           disabled={!batchMaskCount || Boolean(progress)}
           title={progress
             ? `正在导出 Mask：${progress}`
-            : `打包 ${batchMaskCount} 组单通道类别 PNG、HE / IHC 原图和像素统计清单；其他全 0，不用于分型训练`}
+            : `打包 ${batchMaskCount} 组单通道类别 PNG和像素统计清单（默认不附原图）；其他全 0，不用于分型训练`}
           aria-label={`批量导出全部 Mask，共 ${batchMaskCount} 张`}
         >
           {progress ? <Loader2 className="animate-spin" /> : <Download />}

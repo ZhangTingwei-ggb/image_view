@@ -433,3 +433,7 @@ target.setView(center, zoom, { animate: false })
 - 仅当前切片解码，不会在导入时加载全部 TIFF
 - IHC_YOLO WSI 输出通过本地深度缩放图像金字塔进行视口级读取
 - 所有数据保存在浏览器内存中，刷新即释放
+
+## 天津医生任务
+
+`node scripts/doctor.mjs` 在 `dist/doctor/doctor.html` 生成可双击的离线页。先运行普通构建再构建离线页。将包含 `image_view_task.json` 的整个目录拖入或用导入弹窗左下角选择。按清单顺序核对三联文件；任务编号隔离本机进度，重开定位第一处未标。默认 ZIP 仅含类别 PNG、labels.json、labels.csv 和说明。恢复选择解压后的 labels.json，先备份当前进度。其他与未标均排除。

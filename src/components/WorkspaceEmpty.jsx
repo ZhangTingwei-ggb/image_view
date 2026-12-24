@@ -47,7 +47,7 @@ export default function WorkspaceEmpty({
             className="flex h-10 items-center gap-2 rounded-lg border border-[#3f444c] bg-[#292b2f] px-4 text-[11.5px] font-medium text-[#aeb6c1] transition-colors hover:border-[#546173] hover:text-[#d9e1ec]"
           >
             <Sparkles className="h-4 w-4 text-[#7d95bc]" strokeWidth={1.7} />
-            查看演示病例
+            {import.meta.env.DOCTOR ? '选择 01_标注数据' : '查看演示病例'}
           </button>
         </div>
 

@@ -8,6 +8,7 @@ import {
   FILE_ROLE,
 } from './grouping'
 import { normalizeGeoJSON } from './geojson'
+import { PACKAGE_METADATA_FILES } from './annotationPackage.js'
 
 const SUPPORTED_EXTENSIONS = new Set(['tif', 'png', 'geojson', 'json'])
 const MASK_DIR_SEGMENT = /^masks?$/i
@@ -27,7 +28,7 @@ const REVERSED_ANNOTATION_SIDE_SEGMENT = new RegExp(
 const sideOf = (token) => (/^ihc/i.test(token) ? FILE_ROLE.IHC : FILE_ROLE.HE)
 
 export function isSupportedFile(file) {
-  return SUPPORTED_EXTENSIONS.has(getExtension(file?.name || ''))
+  return !PACKAGE_METADATA_FILES.has(file?.name) && SUPPORTED_EXTENSIONS.has(getExtension(file?.name || ''))
 }
 
 export function getDatasetFolderName(files) {
@@ -147,18 +148,18 @@ export async function prepareFiles(fileList, { onProgress } = {}) {
     const entry = entries[index]
     const file = entry.file
     const extension = getExtension(file.name)
+    const path = entry.path || file.webkitRelativePath || file.name
+    const pathAwareFile = { name: file.name, webkitRelativePath: path }
     const inferredRole =
       extension === 'geojson' || extension === 'json'
         ? FILE_ROLE.GEOJSON
-        : inferImageRole(file)
+        : inferImageRole(pathAwareFile)
     const role = entry.role || inferredRole
     const annotationSide =
       role === FILE_ROLE.GEOJSON
-        ? entry.annotationSide || inferAnnotationSide(file)
+        ? entry.annotationSide || inferAnnotationSide(pathAwareFile)
         : null
 
-    const path =
-      entry.path || file.webkitRelativePath || file.name
     const record = makePreparedFile(
       file,
       index,
@@ -283,7 +284,7 @@ async function rasterToImage(
 }
 
 function decodeTiffInWorker(file, options = {}) {
-  if (typeof Worker === 'undefined') {
+  if (typeof Worker === 'undefined' || globalThis.location?.protocol === 'file:') {
     return Promise.reject(new Error('当前浏览器不支持 TIFF 解码 Worker'))
   }
 

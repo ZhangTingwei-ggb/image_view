@@ -280,6 +280,10 @@ export default function ImportSourcesDialog({
     setDropNotice('')
     try {
       const entries = await collectDroppedEntries(event.dataTransfer)
+      if (entries.some(e => e.file.name === 'image_view_task.json')) {
+        onImport(entries, '标注任务')
+        return
+      }
       const wsiManifest = entries.find(
         (entry) =>
           entry.file?.name?.toLowerCase() === 'image_view_wsi.json',
@@ -597,7 +601,7 @@ export default function ImportSourcesDialog({
             onClick={onSingleFolder}
             className="text-[9px] text-[#7f96ba] transition-colors hover:text-[#b8cff3]"
           >
-            快速选择单个上级目录自动识别
+            导入标注任务 / 选择单个上级目录
           </button>
 
           <div className="flex items-center gap-2">
