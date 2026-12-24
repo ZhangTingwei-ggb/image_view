@@ -71,7 +71,7 @@ import {
 } from './utils/maskEditing'
 import { buildMaskZip } from './utils/maskDatasetExport'
 import {
-  attachAnnotationTask, createMaskReturnManifest, getMaskReviewStatus,
+  attachAnnotationTask, reviewSnapshot, createMaskReturnManifest, getMaskReviewStatus,
   maskReturnCsv, maskReturnIdentity, maskReturnReadme, readAnnotationTask, restoreMaskReview,
 } from './utils/annotationPackage'
 import { useEditedMask } from './hooks/useEditedMask'
@@ -190,7 +190,7 @@ export default function App() {
   const [anchorMode, setAnchorMode] = useState(false)
   const [anchorPair, setAnchorPair] = useState(null)
   const [maskBatchExport, setMaskBatchExport] = useState(null)
-  const [includeOriginalImages, setIncludeOriginalImages] = useState(false)
+  const includeOriginalImages = false
   const [dabThreshold, setDabThreshold] = useState(DAB_THRESHOLD_DEFAULT)
   const [annotationTool, setAnnotationTool] = useState('pointer')
   const [maskTool, setMaskTool] = useState('pointer')
@@ -941,16 +941,29 @@ export default function App() {
     }
   }, [editedMask.surface, maskLabel, maskReviewed, pushToast, selectedGroup?.mask])
 
+  const cancerCount = maskGroups.filter(g => getMaskReviewStatus(manualState.byGroup[g.id]) === 'labeled').length
+  const reviewedCount = maskGroups.length - pending.length
+  const saveProgress = () => {
+    const now = new Date().toISOString()
+    const snapshot = reviewSnapshot(dataset, maskGroups, manualState.byGroup, now, true)
+    downloadBlob(new Blob([JSON.stringify(snapshot)], { type: 'application/json' }),
+      `${dataset.annotationTask.task_id}_进度_${reviewedCount}组_${now.replace(/[-:]/g, '').slice(0, 15)}.json`)
+    pushToast('进度已下载', 'success', '下次可通过“恢复进度”打开这个 JSON，包含类别和涂改。')
+  }
+
   const handleRestoreMaskReview = useCallback(async (file) => {
     try {
       const records = restoreMaskReview(JSON.parse(await file.text()), maskGroups, dataset.annotationTask)
-      if (!window.confirm(`将恢复 ${records.length} 组的类别与涂改，覆盖当前对应记录。是否继续？`)) return
+      const done = records.filter(r => r.payload.maskReviewed).length
+      if (!window.confirm(`备份中已标 ${done} 组，当前已标 ${reviewedCount} 组。恢复会覆盖对应类别与涂改，建议先保存当前进度。继续吗？`)) return
       dispatchManual({ type: 'restore-masks', records })
-      pushToast('标注进度已恢复', 'success', `恢复 ${records.length} 组，可继续标注并再次批量导出。`)
+      const next = records.find(r => !r.payload.maskReviewed)
+      if (next) handleSelectGroup(next.groupId)
+      pushToast('标注进度已恢复', 'success', `已标 ${done} 组。`)
     } catch (error) {
       pushToast('恢复进度失败', 'error', error instanceof Error ? error.message : String(error))
     }
-  }, [dataset.annotationTask, maskGroups, pushToast])
+  }, [dataset.annotationTask, maskGroups, pushToast, handleSelectGroup, reviewedCount])
 
   const handleExportAllMasks = useCallback(async () => {
     if (maskExportingRef.current) return
@@ -959,7 +972,46 @@ export default function App() {
       return
     }
 
-    if (dataset.annotationTask && pending.length && !window.confirm(`还有 ${pending.length} 组未标，是否导出进度备份？最终回传前请补齐。`)) return
+    if (dataset.annotationTask) {
+      const now = new Date().toISOString()
+      const manifest = reviewSnapshot(dataset, maskGroups, manualState.byGroup, now)
+      const jobs = manifest.masks.map((record, i) => ({ record, group: maskGroups[i] }))
+        .filter(({ record }) => record.training_eligible)
+      const entries = []
+      maskExportingRef.current = true
+      let active = null
+      try {
+        for (const { record, group } of jobs) {
+          active = group
+          setMaskBatchExport({ completed: entries.length, total: jobs.length, label: group.label })
+          const image = await decodeMaskFile(group.mask.file)
+          let surface
+          try {
+            surface = await createBinaryMaskSurface(image.url)
+            applyMaskOperations(surface, record.annotation.maskOps)
+            const { blob, metadata } = await makeClassMaskExport(surface, record.annotation.maskLabel)
+            Object.assign(record, metadata, { file: `mask/${record.sample_id}.png` })
+            if (metadata.warnings.length) manifest.summary.masks_with_warnings++
+            entries.push({ name: record.file, blob })
+          } finally {
+            URL.revokeObjectURL(image.url)
+            if (surface) surface.canvas.width = surface.canvas.height = 0
+          }
+        }
+        active = null
+        entries.unshift({ name: 'labels.json', blob: new Blob([JSON.stringify(manifest)], { type: 'application/json' }) })
+        const zip = await buildMaskZip(entries)
+        downloadBlob(zip, `${manifest.task_id}_已标${manifest.summary.reviewed_masks}组_${now.replace(/[-:]/g, '').slice(0, 15)}.zip`)
+        pushToast('回传包已下载', 'success', `进度 JSON + ${jobs.length} 张癌类 Mask，其他 ${manifest.summary.other_masks} 组仅记入 JSON，未标 ${manifest.summary.pending_masks} 组。`)
+      } catch (error) {
+        if (active) handleSelectGroup(active.id)
+        window.alert(`未生成回传包。${active?.annotationSample.sample_id || ''} ${error.message}。请先保存进度，修正后再导出。`)
+      } finally {
+        maskExportingRef.current = false
+        setMaskBatchExport(null)
+      }
+      return
+    }
     maskExportingRef.current = true
     const exportedAt = new Date().toISOString()
     setMaskBatchExport({ completed: 0, total: maskGroups.length, label: '' })
@@ -1064,11 +1116,6 @@ export default function App() {
 
       const trainingMaskCount = exportedMasks.filter((mask) => mask.training_eligible).length
       const warningMaskCount = exportedMasks.filter((mask) => mask.warnings.length).length
-      if (dataset.annotationTask && skippedMasks.length) {
-        const first = skippedMasks[0]
-        handleSelectGroup(maskGroups.find(g => g.annotationSample.sample_id === first.sample_id).id)
-        window.alert(`有 ${skippedMasks.length} 组异常。已定位到 ${first.sample_id}：${first.error}。本次 ZIP 仅作备份，请修正后重新导出。`)
-      }
       const manifest = createMaskReturnManifest(dataset, exportedMasks, skippedMasks, includeOriginalImages, exportedAt)
       zipEntries.push({ name: 'labels.csv', blob: new Blob([maskReturnCsv(exportedMasks)], { type: 'text/csv;charset=utf-8' }) })
       zipEntries.push({ name: 'README_回传说明.txt', blob: new Blob([maskReturnReadme(manifest)], { type: 'text/plain;charset=utf-8' }) })
@@ -1495,8 +1542,7 @@ export default function App() {
             tilePairs: 0,
           },
         }
-        setIncludeOriginalImages(false)
-      setDataset(nextDataset)
+        setDataset(nextDataset)
         setWsiCase(importedWsi)
         setSelectedGroupId(group.id)
         setAnnotationOffsets({})
@@ -1565,7 +1611,6 @@ export default function App() {
       setImageCache({})
       setGeojsonCache({})
 
-      setIncludeOriginalImages(false)
       setDataset(nextDataset)
       setWsiCase(null)
       setSelectedGroupId(preferredGroup?.id || null)
@@ -1939,14 +1984,18 @@ export default function App() {
           <strong>{position + 1}/{maskGroups.length} · {selectedGroup?.annotationSample?.marker}</strong>
           <span className="text-amber-300">当前：{maskReviewed ? { other: '其他', dcis: '导管原位癌', invasive: '浸润性癌' }[maskLabel] : '未标'}</span>
           <span>已标 {maskGroups.length - pending.length} · 未标 {pending.length}</span>
-          <button className="bar-button" disabled={!pending.length} onClick={() => handleSelectGroup((pending.find(g => maskGroups.indexOf(g) > position) || pending[0]).id)}>下一处漏标</button>
+          <button className="bar-button" title="跳过已选类别的图片，到末尾后从头查找" disabled={!pending.length || (pending.length === 1 && pending[0] === selectedGroup)} onClick={() => handleSelectGroup((pending.find(g => maskGroups.indexOf(g) > position) || pending[0]).id)}>跳到下一张未标</button>
+          <button className="bar-button" onClick={saveProgress} title="只下载一个 JSON，保留所有类别和涂改">保存进度 JSON</button>
           <label className="bar-button cursor-pointer">恢复进度<input type="file" hidden accept=".json" onChange={e => {
             const file = e.target.files[0]
             e.target.value = ''
             if (file) handleRestoreMaskReview(file)
           }} /></label>
-          <label><input type="checkbox" checked={includeOriginalImages} onChange={e => setIncludeOriginalImages(e.target.checked)} /> 附原图（大）</label>
-          <button className="bar-button bar-export" disabled={!!maskBatchExport} onClick={handleExportAllMasks}>{maskBatchExport ? `导出中 ${maskBatchExport.completed}/${maskGroups.length}` : '导出回传 ZIP'}</button>
+          <button className="bar-button bar-export" disabled={!!maskBatchExport || !reviewedCount} onClick={handleExportAllMasks}
+            title="包含进度 JSON 和全部已标癌类 Mask，不含原图。其他仅记入 JSON。">
+            {maskBatchExport ? `导出中 ${maskBatchExport.completed}/${maskBatchExport.total}` : `批量导出回传 ZIP（${cancerCount} 张 Mask）`}
+          </button>
+          <span className="text-gray-300">其他 {reviewedCount - cancerCount} 组仅存入 JSON · 不含原图</span>
         </div>
       )}
       {activeMode && selectedGroup && !wsiCase && (
@@ -2012,6 +2061,7 @@ export default function App() {
               onClearMask={handleClearMask}
               canExportTrainingMask={Boolean(editedMask.surface)}
               onExportTrainingMask={handleExportTrainingMask}
+              taskMode={Boolean(dataset.annotationTask)}
               batchMaskCount={maskGroups.length}
               batchExportProgress={maskBatchExport}
               onExportAllMasks={handleExportAllMasks}

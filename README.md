@@ -436,4 +436,6 @@ target.setView(center, zoom, { animate: false })
 
 ## 天津医生任务
 
-`node scripts/doctor.mjs` 在 `dist/doctor/doctor.html` 生成可双击的离线页。先运行普通构建再构建离线页。将包含 `image_view_task.json` 的整个目录拖入或用导入弹窗左下角选择。按清单顺序核对三联文件；任务编号隔离本机进度，重开定位第一处未标。默认 ZIP 仅含类别 PNG、labels.json、labels.csv 和说明。恢复选择解压后的 labels.json，先备份当前进度。其他与未标均排除。
+`node scripts/doctor.mjs` 在 `dist/doctor/doctor.html` 生成可双击的离线页。先运行普通构建再构建离线页。将包含 `image_view_task.json` 的整个目录拖入或用导入弹窗左下角选择。按清单顺序核对三联文件；任务编号隔离本机进度，重开定位第一处未标。任务版可单独保存 JSON；回传 ZIP 仅含 labels.json 和所有已选癌类的 PNG。恢复可选择保存的进度 JSON 或解压后的 labels.json，先备份当前进度。其他与未标均排除。
+
+精简与完整侧栏都会在切换切片时跟随当前组。键盘切换到搜索结果之外的组会自动清除筛选。天津任务一次标完后直接点“批量导出回传 ZIP”，无需另存 JSON。

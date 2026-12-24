@@ -90,7 +90,7 @@ const SECTIONS = [
     title: '快捷键',
     items: [
       '配准模式下 ← ↑ ↓ →  微调 IHC 图像 / IHC 标测（每次 1 px）',
-      'Mask 模式下 ↑ / ↓  切换上一组 / 下一组',
+      'Mask 模式下 ↑ / ↓ 切换上一组 / 下一组，左侧目录自动滚动到当前组',
       '标注模式下 ← / →  调整 DAB 阈值（0.001/次，Shift 0.01）',
       'Ctrl / Cmd + Z  撤销（分级或 Mask 涂改各算一步）',
       'Ctrl / Cmd + Shift + Z  重做',
@@ -106,8 +106,9 @@ const SECTIONS = [
     items: [
       '标注 → 导出 GeoJSON：应用当前 IHC 标测偏移，保留细胞核分级和 DAB 阈值。',
       '导出类别：与原 Mask 同尺寸的单通道 PNG，只把涂改后前景设为 1（原位癌）或 2（浸润癌），背景保持 0。',
-      '批量导出：ZIP 内含 mask 文件夹与 labels.json、labels.csv，任务模式可恢复进度，默认不附原图，记录每张的前景/背景像素数、像素值计数及 training_eligible（是否可用于分型训练）。',
-      '“其他”或未分型的 PNG 全为 0，training_eligible 为 false；不要当阴性训练样本。已选癌类型但前景为空的 Mask 不导出，批量时记录在 skipped。全前景 Mask 保持原状并记录警告。',
+      '天津任务：一次标完后确认已标 1500、未标 0，点击“批量导出回传 ZIP”即可一次下载，无需另存进度。中途可用“保存进度 JSON”单独备份。回传 ZIP 只含 labels.json 和已选癌类的 Mask，其他与未标不生成图片。跳到下一张未标会定位尚未选类别的图片。',
+      '普通目录批量导出：ZIP 内含 mask 文件夹与 labels.json、labels.csv，默认不附原图，记录每张的前景/背景像素数、像素值计数及 training_eligible（是否可用于分型训练）。',
+      '普通目录中“其他”或未分型的 PNG 全为 0，training_eligible 为 false；不要当阴性训练样本。已选癌类型但前景为空的 Mask 不导出，批量时记录在 skipped。全前景 Mask 保持原状并记录警告。',
     ],
   },
 ]

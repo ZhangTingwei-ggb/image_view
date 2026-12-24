@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -130,6 +130,7 @@ function GroupRow({
         <button
           type="button"
           onClick={onSelect}
+          aria-current={selected ? 'true' : undefined}
           className="min-w-0 flex-1 py-[7px] pr-2 text-left"
           title={[group.fullLabel || group.label, group.folderPath]
             .filter(Boolean)
@@ -273,6 +274,34 @@ function Sidebar({
     })
   }, [dataset.groups, normalizedQuery])
 
+  const listRef = useRef(null)
+  const lastSelection = useRef(selectedGroupId)
+  useLayoutEffect(() => {
+    const changed = lastSelection.current !== selectedGroupId
+    lastSelection.current = selectedGroupId
+    if (!selectedGroupId) return
+    if (changed && !isCompact) {
+      if (!rootOpen) setRootOpen(true)
+      if (normalizedQuery && !filteredGroups.some(g => g.id === selectedGroupId)) setQuery('')
+    }
+    const list = listRef.current
+    const row = list?.querySelector('button[aria-current="true"]')
+    if (!row) return
+    // Scroll only the directory, leaving the slide viewport and focus untouched.
+    const reveal = () => {
+      const bounds = list.getBoundingClientRect()
+      const item = row.getBoundingClientRect()
+      if (!bounds.height || !item.height) return
+      if (item.top < bounds.top || item.bottom > bounds.bottom) {
+        list.scrollTop += (item.top + item.bottom - bounds.top - bounds.bottom) / 2
+      }
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [selectedGroupId, isCompact, rootOpen, filteredGroups, normalizedQuery, expandedGroups])
+
   if (isCompact) {
     return (
       <aside className="flex w-[160px] shrink-0 flex-col border-r border-[#354257] bg-[#252629] transition-[width] duration-[160ms] ease-out motion-reduce:transition-none">
@@ -301,7 +330,7 @@ function Sidebar({
             {dataset.groups.length}
           </span>
         </div>
-        <div className="min-h-0 flex-1 divide-y divide-[#2c2f34] overflow-y-auto px-1.5 py-1">
+        <div ref={listRef} className="min-h-0 flex-1 divide-y divide-[#2c2f34] overflow-y-auto px-1.5 py-1">
           {dataset.groups.map((group) => {
             const selected = selectedGroupId === group.id
             const geoCount = [group.heGeojson, group.ihcGeojson].filter(Boolean).length
@@ -316,6 +345,7 @@ function Sidebar({
               <button
                 key={group.id}
                 type="button"
+                aria-current={selected ? 'true' : undefined}
                 onClick={() => onSelectGroup(group.id)}
                 title={group.label}
                 className={`flex w-full flex-col gap-0.5 border-b border-transparent px-1.5 py-1.5 text-left transition-colors ${
@@ -464,7 +494,7 @@ function Sidebar({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
           <button
             type="button"
             onClick={() => setRootOpen((current) => !current)}

@@ -36,6 +36,7 @@ export default function MaskBar({
   onClearMask,
   canExportTrainingMask,
   onExportTrainingMask,
+  taskMode,
   batchMaskCount,
   batchExportProgress,
   onExportAllMasks,
@@ -49,7 +50,7 @@ export default function MaskBar({
     <>
       <ToolPicker label="Mask 工具" items={TOOLS} value={tool} onChange={onSelectTool} />
       <ToolPicker label="Mask 类别" items={LABELS} value={maskLabel} onChange={onSelectMaskLabel} />
-      <div role="group" aria-label="导出 Mask" className="bar-group">
+      {!taskMode && <div role="group" aria-label="导出 Mask" className="bar-group">
         <button
           type="button"
           className="bar-button bar-export"
@@ -74,7 +75,7 @@ export default function MaskBar({
           {progress ? <Loader2 className="animate-spin" /> : <Download />}
           {progress ? `批量 ${progress}` : `批量导出 ${batchMaskCount}`}
         </button>
-      </div>
+      </div>}
       <span className="bar-divider" />
       <button
         type="button"

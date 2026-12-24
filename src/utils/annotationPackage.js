@@ -128,10 +128,10 @@ export function maskReturnReadme(manifest) {
 }
 
 export function restoreMaskReview(manifest, groups, task) {
-  if (manifest.format !== 'pathoalign-mask-segmentation' || manifest.version !== 3 ||
+  if (manifest.format !== 'pathoalign-mask-segmentation' || ![3, 4].includes(manifest.version) ||
       !Array.isArray(manifest.masks) || !task || manifest.expected_samples !== task.expected_samples ||
       manifest.masks.length + (manifest.skipped?.length || 0) !== groups.length || manifest.task_id !== task.task_id) {
-    throw new Error('请选择同一任务的新版回传包中的 labels.json，不能混用其他任务')
+    throw new Error('请选择同一任务保存的进度 JSON 或回传包内的 labels.json')
   }
   const byId = new Map(groups.map((group) => [group.annotationSample?.sample_id, group]))
   const used = new Set()
@@ -161,4 +161,25 @@ export function restoreMaskReview(manifest, groups, task) {
     used.add(record.sample_id)
     return { groupId: group.id, payload: annotation }
   })
+}
+
+// Keep all decisions and unfinished strokes in JSON. Only cancer cases need a PNG.
+export function reviewSnapshot(dataset, groups, byGroup, exportedAt, backup = false) {
+  const records = groups.map((group, index) => {
+    const current = byGroup[group.id]
+    const status = getMaskReviewStatus(current)
+    const label = status === 'labeled' ? current.maskLabel : 'other'
+    return {
+      ...maskReturnIdentity(group, index), review_status: status,
+      class_id: { other: 0, dcis: 1, invasive: 2 }[label],
+      training_eligible: status === 'labeled', file: null, warnings: [],
+      exclusion_reason: status === 'pending' ? 'unreviewed' : status === 'other' ? 'other' : null,
+      annotation: { maskLabel: label, maskReviewed: status !== 'pending', maskOps: current?.maskOps || [] },
+    }
+  })
+  const manifest = createMaskReturnManifest(dataset, records, [], false, exportedAt)
+  manifest.version = 4
+  manifest.purpose = backup ? 'progress' : 'return'
+  manifest.summary.exported_masks = backup ? 0 : manifest.summary.training_eligible_masks
+  return manifest
 }

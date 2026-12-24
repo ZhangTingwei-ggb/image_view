@@ -25,3 +25,17 @@ test('task identity and restore are checked before dispatch', async () => {
   assert.throws(() => restoreMaskReview({ ...manifest, task_id: 'wrong' }, groups, task))
   assert.throws(() => restoreMaskReview({ ...manifest, masks: [{ ...record, split: 'train' }] }, groups, task))
 })
+
+
+test('compact JSON restores pending strokes and explicit other without PNGs', async () => {
+  const { reviewSnapshot } = await import('./annotationPackage.js')
+  const groups = attachAnnotationTask([group], task)
+  const stroke = { kind: 'brush', radius: 0.01, points: [[0.2, 0.3]] }
+  for (const [maskLabel, maskReviewed, count] of [['other', false, 0], ['other', true, 0], ['dcis', true, 1], ['invasive', true, 1]]) {
+    const a = { maskLabel, maskReviewed, maskOps: [stroke] }
+    const m = reviewSnapshot({ annotationTask: task }, groups, { a }, 'now')
+    assert.equal(m.summary.exported_masks, count)
+    assert.equal(m.summary.pending_masks, Number(!maskReviewed))
+    assert.deepEqual(restoreMaskReview(m, groups, task)[0].payload, a)
+  }
+})
