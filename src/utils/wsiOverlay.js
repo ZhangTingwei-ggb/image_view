@@ -1,12 +1,64 @@
-import { CELL_SIZE, readPointBatches, WsiPointIndex, wsiGrade } from './wsiPoints.js'
+import { CELL_SIZE, readAnalysisScores, readPointBatches, WsiPointIndex, wsiGrade } from './wsiPoints.js'
+import { gradeFromDab, readPackedDab, wsiDabValue, wsiNucleusId } from './wsiDab.js'
 
 export const OVERLAY_SIZE = 384
 const CONTOUR_CACHE_SIZE = 56
 const PACKED_CONTOUR_MAGIC = 'PAWSCN01'
 const PACKED_CONTOUR_HEADER = 16
 
-// A prediction file can contain several thousand nuclei. Group their paths
-// by spatial block and grade once, so a close-up only strokes nearby shapes.
+class DabContourError extends Error {}
+
+async function readDab(data, count, onProgress) {
+  if (data.dabFile) return readPackedDab(data.dabFile, count, data.tileCount)
+  if (!data.analysisPoints) return null
+  // The old compact archive has no point offsets. Read just the tile headers,
+  // in bounded batches, to recover its exact per-tile order for --keep-analysis.
+  const tiles = data.analysisTiles
+  if (tiles.length && tiles.length !== data.tileCount) throw new Error('缺少匹配 DAB 明细所需的轮廓图块')
+  const starts = new Uint32Array(tiles.length + 1)
+  for (let i = 0; i < tiles.length; i += 32) {
+    const headers = await Promise.all(tiles.slice(i, i + 32).map(({ fileObject, offset }) =>
+      fileObject.slice(offset, offset + PACKED_CONTOUR_HEADER).arrayBuffer()))
+    for (const [j, header] of headers.entries()) {
+      if (header.byteLength !== PACKED_CONTOUR_HEADER ||
+          new TextDecoder().decode(new Uint8Array(header, 0, 8)) !== PACKED_CONTOUR_MAGIC) {
+        throw new Error('无法匹配 DAB 明细与轮廓')
+      }
+      const size = new DataView(header).getUint32(8, true)
+      if (!size || starts[i + j] + size > count) throw new Error('DAB 轮廓核数不一致')
+      starts[i + j + 1] = starts[i + j] + size
+    }
+    onProgress(0.1 * (i + headers.length) / tiles.length)
+  }
+  if (tiles.length && starts[tiles.length] !== count) throw new Error('DAB 轮廓核数不一致')
+  const values = await readAnalysisScores(data.analysisPoints, data.file, data.transform, count,
+    (fraction) => onProgress(0.1 + fraction * 0.9))
+  return { values, starts }
+}
+
+// Cache geometry independently of thresholds. A block can contain several nuclei
+// of the same original grade that move to different grades when a cutoff changes.
+function addContour(blocks, x, y, grade, id, dab) {
+  const key = `${Math.floor(x / CELL_SIZE)}:${Math.floor(y / CELL_SIZE)}`
+  let block = blocks.get(key)
+  if (!block) {
+    block = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, paths: [] }
+    blocks.set(key, block)
+  }
+  const path = new Path2D()
+  block.paths.push({ path, grade, id, dab })
+  return { block, path }
+}
+
+function addVertex(block, path, i, x, y) {
+  block.left = Math.min(block.left, x)
+  block.top = Math.min(block.top, y)
+  block.right = Math.max(block.right, x)
+  block.bottom = Math.max(block.bottom, y)
+  if (i === 0) path.moveTo(x, y)
+  else path.lineTo(x, y)
+}
+
 function compileContours(features, [ox, oy]) {
   const blocks = new Map()
   for (const feature of features) {
@@ -14,31 +66,22 @@ function compileContours(features, [ox, oy]) {
     const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates]
       : geometry?.type === 'MultiPolygon' ? geometry.coordinates : []
     const grade = wsiGrade(feature?.properties)
+    const id = wsiNucleusId(feature?.properties)
+    const dab = wsiDabValue(feature?.properties)
+    let shape
     for (const polygon of polygons) {
       for (const ring of polygon) {
         if (!ring?.length) continue
-        const key = `${Math.floor(ring[0][0] / CELL_SIZE)}:${Math.floor(ring[0][1] / CELL_SIZE)}`
-        let block = blocks.get(key)
-        if (!block) {
-          block = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, paths: [] }
-          blocks.set(key, block)
-        }
-        const path = block.paths[grade] ??= new Path2D()
+        shape ??= addContour(blocks, ox + ring[0][0], oy + ring[0][1], grade, id, dab)
+        const { block, path } = shape
         for (let i = 0; i < ring.length; i++) {
-          const x = ox + ring[i][0] + 0.5
-          const y = oy + ring[i][1] + 0.5
-          block.left = Math.min(block.left, x)
-          block.top = Math.min(block.top, y)
-          block.right = Math.max(block.right, x)
-          block.bottom = Math.max(block.bottom, y)
-          if (i === 0) path.moveTo(x, y)
-          else path.lineTo(x, y)
+          addVertex(block, path, i, ox + ring[i][0] + 0.5, oy + ring[i][1] + 0.5)
         }
         path.closePath()
       }
     }
   }
-  return [...blocks.values()]
+  return { blocks: [...blocks.values()] }
 }
 
 function compilePackedContours(buffer, [ox, oy]) {
@@ -59,6 +102,7 @@ function compilePackedContours(buffer, [ox, oy]) {
     const ringCount = view.getUint16(offset + 1, true)
     offset += 3
     if (grade > 3 || ringCount < 1) throw new Error('核轮廓分级或环数无效')
+    let shape
     for (let ringIndex = 0; ringIndex < ringCount; ringIndex++) {
       if (offset + 4 > bytes.byteLength) throw new Error('核轮廓点数不完整')
       const pointCount = view.getUint32(offset, true)
@@ -70,32 +114,20 @@ function compilePackedContours(buffer, [ox, oy]) {
       const readCoordinate = coordinateWidth === 2
         ? (position) => view.getUint16(position, true)
         : (position) => view.getUint32(position, true)
-      const firstX = readCoordinate(offset)
-      const firstY = readCoordinate(offset + coordinateWidth)
-      const blockKey = `${Math.floor((ox + firstX + 0.5) / CELL_SIZE)}:${Math.floor((oy + firstY + 0.5) / CELL_SIZE)}`
-      let block = blocks.get(blockKey)
-      if (!block) {
-        block = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, paths: [] }
-        blocks.set(blockKey, block)
-      }
-      const path = block.paths[grade] ??= new Path2D()
+      shape ??= addContour(blocks, ox + readCoordinate(offset), oy + readCoordinate(offset + coordinateWidth), grade, feature)
+      const { block, path } = shape
       for (let point = 0; point < pointCount; point++) {
         const position = offset + point * coordinateWidth * 2
         const x = ox + readCoordinate(position) + 0.5
         const y = oy + readCoordinate(position + coordinateWidth) + 0.5
-        block.left = Math.min(block.left, x)
-        block.top = Math.min(block.top, y)
-        block.right = Math.max(block.right, x)
-        block.bottom = Math.max(block.bottom, y)
-        if (point === 0) path.moveTo(x, y)
-        else path.lineTo(x, y)
+        addVertex(block, path, point, x, y)
       }
       path.closePath()
       offset += ringBytes
     }
   }
   if (offset !== bytes.byteLength) throw new Error('核轮廓文件包含多余数据')
-  return [...blocks.values()]
+  return { blocks: [...blocks.values()], featureCount }
 }
 
 function createContourCache(onError) {
@@ -104,46 +136,61 @@ function createContourCache(onError) {
     const cacheKey = tile.offset == null
       ? tile.file
       : `${tile.file}@${tile.offset}:${tile.length}`
-    let blocks = cache.get(cacheKey)
-    if (!blocks) {
+    let compiled = cache.get(cacheKey)
+    if (!compiled) {
       try {
         if (tile.offset == null) {
           const collection = JSON.parse(await tile.fileObject.text())
-          blocks = compileContours(collection.features, tile.origin_grid)
+          compiled = compileContours(collection.features, tile.origin_grid)
         } else {
           const bytes = await tile.fileObject.slice(
             tile.offset, tile.offset + tile.length,
           ).arrayBuffer()
-          blocks = compilePackedContours(bytes, tile.origin_grid)
+          compiled = compilePackedContours(bytes, tile.origin_grid)
         }
       } catch {
-        blocks = []
+        compiled = { blocks: [] }
         onError()
       }
     }
     cache.delete(cacheKey)
-    cache.set(cacheKey, blocks)
+    cache.set(cacheKey, compiled)
     if (cache.size > CONTOUR_CACHE_SIZE) cache.delete(cache.keys().next().value)
-    return blocks
+    return compiled
   }
 }
 
-async function drawContours(ctx, getBlocks, tiles, bounds, scale, colors) {
+async function drawContours(ctx, getBlocks, tiles, bounds, scale, colors, index, thresholds) {
   const pad = 1 / scale
   ctx.scale(scale, scale)
   ctx.translate(-bounds.left, -bounds.top)
   ctx.lineWidth = 1.1 / scale
   ctx.lineJoin = 'round'
   ctx.globalAlpha = 0.95
+  let previousGrade = -1
   for (const tile of tiles) {
-    const blocks = await getBlocks(tile)
+    const { blocks, featureCount } = await getBlocks(tile)
+    const start = index?.tileStarts?.[tile.tileIndex]
+    if (thresholds && featureCount != null &&
+        index.tileStarts?.[tile.tileIndex + 1] - start !== featureCount) {
+      throw new DabContourError('DAB 与轮廓图块不匹配')
+    }
     for (const block of blocks) {
       if (block.left > bounds.right + pad || block.right < bounds.left - pad ||
         block.top > bounds.bottom + pad || block.bottom < bounds.top - pad) continue
-      block.paths.forEach((path, grade) => {
-        ctx.strokeStyle = colors[grade]
-        ctx.stroke(path)
-      })
+      for (const entry of block.paths) {
+        let grade = entry.grade
+        if (thresholds) {
+          const score = featureCount != null ? index.scores[start + entry.id] : index.geoScore(entry.id, entry.dab)
+          if (!Number.isFinite(score) || gradeFromDab(score, index.originalThresholds) !== entry.grade) {
+            throw new DabContourError('单核 DAB 与轮廓分级不匹配')
+          }
+          grade = gradeFromDab(score, thresholds)
+        }
+        if (grade !== previousGrade) ctx.strokeStyle = colors[grade]
+        previousGrade = grade
+        ctx.stroke(entry.path)
+      }
     }
   }
 }
@@ -166,6 +213,15 @@ export function createWsiOverlay(send, createCanvas) {
     }
     const nextIndex = new WsiPointIndex(data.transform)
     let lastPercent = 0
+    const pointShare = data.analysisPoints && data.gradeThresholds ? 0.1 : 1
+    const progress = (fraction) => {
+      if (closed) throw new Error('已取消')
+      const percent = Math.floor(fraction * 100)
+      if (percent >= lastPercent + 2 && percent < 100) {
+        send({ type: 'progress', percent })
+        lastPercent = percent
+      }
+    }
     try {
       await readPointBatches(
         data.file,
@@ -173,13 +229,7 @@ export function createWsiOverlay(send, createCanvas) {
           if (closed) throw new Error('已取消')
           nextIndex.add(features)
         },
-        (fraction) => {
-          const percent = Math.floor(fraction * 100)
-          if (!closed && percent >= lastPercent + 2 && percent < 100) {
-            send({ type: 'progress', percent })
-            lastPercent = percent
-          }
-        },
+        (fraction) => progress(fraction * pointShare),
         undefined,
         (records) => {
           if (closed) throw new Error('已取消')
@@ -187,15 +237,27 @@ export function createWsiOverlay(send, createCanvas) {
         },
       )
       if (closed) return
+      const ready = { type: 'ready', counts: nextIndex.counts }
+      if (data.gradeThresholds && nextIndex.size) {
+        try {
+          const packed = await readDab(data, nextIndex.size,
+            (fraction) => progress(pointShare + fraction * (1 - pointShare)))
+          if (nextIndex.enableDab(data.gradeThresholds, packed)) ready.dabAvailable = true
+        } catch (error) {
+          // Supplemental measurements must never prevent browsing the original grades.
+          ready.dabError = error.message?.includes('DAB') ? error.message : '无法读取单核 DAB'
+        }
+      }
+      if (closed) return
       index = nextIndex
-      send({ type: 'ready', counts: index.counts })
+      send(ready)
     } catch {
       index = null
       if (!closed) send({ type: 'pointError' })
     }
   }
 
-  async function render({ tile, files }) {
+  async function render({ tile, files, thresholds }) {
     if (!files.length) {
       send({ type: 'tile', key: tile.key, bitmap: null })
       return
@@ -205,7 +267,7 @@ export function createWsiOverlay(send, createCanvas) {
     const canvas = createCanvas(OVERLAY_SIZE * ratio)
     const ctx = canvas.getContext('2d')
     ctx.scale(ratio, ratio)
-    await drawContours(ctx, getBlocks, files, bounds, scale, colors)
+    await drawContours(ctx, getBlocks, files, bounds, scale, colors, index, thresholds)
     if (closed) return
     const bitmap = canvas.transferToImageBitmap?.() ?? canvas
     send({ type: 'tile', key: tile.key, bitmap }, [bitmap])
@@ -216,11 +278,16 @@ export function createWsiOverlay(send, createCanvas) {
       if (closed) return
       if (data.type === 'open') open(data)
       if (data.type === 'stats' && index) {
-        send({ type: 'stats', id: data.id, counts: index.countsIn(data.bounds) })
+        const counts = data.bounds ? index.countsIn(data.bounds, data.thresholds) : index.countsFor(data.thresholds)
+        send({ type: 'stats', id: data.id, counts })
       }
       if (data.type === 'tile') {
-        render(data).catch(() => {
-          if (!closed) send({ type: 'tile', key: data.tile.key, error: true })
+        render(data).catch((error) => {
+          if (closed) return
+          // Contours are decoded lazily. A late association failure must restore
+          // the original slide, not leave a hole amidst regraded neighbours.
+          const dabError = error instanceof DabContourError ? error.message : undefined
+          send({ type: 'tile', key: data.tile.key, error: true, dabError })
         })
       }
     },

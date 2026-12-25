@@ -1,3 +1,5 @@
+import { validWsiThresholds } from './wsiDab.js'
+
 function normalizePath(path = '') {
   return String(path)
     .replace(/\\/g, '/')
@@ -48,7 +50,7 @@ async function readSummary(file, manifest) {
     const counts = [summary.grade_0, summary.grade_1, summary.grade_2, summary.grade_3]
     const valid = counts.every((n) => Number.isSafeInteger(n) && n >= 0) &&
       counts.reduce((sum, n) => sum + n, 0) === summary.nuclei
-    return { grid, counts: valid ? counts : null }
+    return { grid, counts: valid ? counts : null, thresholds: summary.calibration?.thresholds }
   } catch {
     return null
   }
@@ -97,8 +99,12 @@ export async function prepareYoloWsiImport(entries) {
 
   const archiveFile = findAsset(manifest.image.file)
   const pointsFile = findAsset(manifest.points_file || 'points.geojson', false)
+  // An old compact run can gain a dab.bin without rewriting its original manifest.
+  const compact = manifest.version === 2 && String(manifest.points_file).endsWith('.bin')
+  const dabFile = compact ? findAsset(manifest.dab_file || 'dab.bin', false) : null
+  const analysisPoints = compact && !dabFile ? findAsset('points.geojson', false) : null
   const predictionTiles = manifest.prediction_tiles
-    .map((tile) => {
+    .map((tile, tileIndex) => {
       if (!tile?.file || !Array.isArray(tile.origin_grid) || tile.origin_grid.length !== 2 ||
         !tile.origin_grid.every((value) => Number.isFinite(Number(value))) ||
         ![tile.width, tile.height].every((value) => Number.isFinite(Number(value)) && value > 0)) {
@@ -114,6 +120,7 @@ export async function prepareYoloWsiImport(entries) {
       return fileObject
         ? {
             ...tile,
+            tileIndex,
             file: tile.file,
             fileObject,
             offset,
@@ -163,6 +170,11 @@ export async function prepareYoloWsiImport(entries) {
     },
     archiveFile,
     pointsFile,
+    dabFile,
+    analysisPoints,
+    gradeThresholds: validWsiThresholds(manifest.grade_thresholds) ? manifest.grade_thresholds
+      : validWsiThresholds(summary?.thresholds) ? summary.thresholds : null,
+    tileCount: manifest.prediction_tiles.length,
     predictionTiles,
     missingContours: manifest.prediction_tiles.length - predictionTiles.length,
     summaryCounts: summary?.counts ?? null,

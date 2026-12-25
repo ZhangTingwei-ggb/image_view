@@ -1,3 +1,5 @@
+import { gradeFromDab, wsiDabValue, wsiNucleusId } from './wsiDab.js'
+
 export const CELL_SIZE = 128
 const CHUNK_BYTES = 512 * 1024
 const PACKED_MAGIC = 'PAWSPT01'
@@ -93,7 +95,7 @@ export async function readPointBatches(
       if (separator >= 0) {
         const features = JSON.parse(`[${remainder.slice(0, separator)}]`)
         if (!features.length) throw new Error('核坐标记录为空')
-        consume(features)
+        await consume(features)
         hasBatch = true
         remainder = remainder.slice(separator + 1)
       }
@@ -106,7 +108,7 @@ export async function readPointBatches(
       (hasBatch && !tail.features.length)) {
     throw new Error('核坐标文件应为 GeoJSON FeatureCollection')
   }
-  consume(tail.features)
+  await consume(tail.features)
 }
 
 // Preserve half-open viewport boundaries when the inverse level-0 transform
@@ -117,14 +119,46 @@ function gridCoordinate(value, origin, scale) {
   return Math.abs(coordinate - center) < 1e-8 ? center : coordinate
 }
 
-// Each nonempty cell holds packed [x, y, grade] triples and four counts.
-// Only the cells intersecting a viewport edge need per-nucleus checks.
+// A compact --keep-analysis run predating dab.bin contains a parallel GeoJSON.
+// Verify IDs, positions and grades against each packed batch before using its DAB.
+export async function readAnalysisScores(analysis, points, transform, count, onProgress) {
+  const { originX, originY, scaleX, scaleY } = transform
+  const scores = new Float64Array(count)
+  let ordinal = 0
+  await readPointBatches(analysis, async (features) => {
+    if (ordinal + features.length > count) throw new Error('DAB 明细核数不一致')
+    const start = PACKED_HEADER_BYTES + ordinal * PACKED_RECORD_BYTES
+    const view = new DataView(await points.slice(start, start + features.length * PACKED_RECORD_BYTES).arrayBuffer())
+    for (const [i, feature] of features.entries()) {
+      const props = feature?.properties
+      const score = wsiDabValue(props)
+      const offset = i * PACKED_RECORD_BYTES
+      const [x, y] = feature?.geometry?.coordinates ?? []
+      if (feature?.geometry?.type !== 'Point' || wsiNucleusId(props) !== ordinal || score === null ||
+          wsiGrade(props) !== view.getUint8(offset + 8) ||
+          gridCoordinate(x, originX, scaleX) !== view.getUint32(offset, true) + 0.5 ||
+          gridCoordinate(y, originY, scaleY) !== view.getUint32(offset + 4, true) + 0.5) {
+        throw new Error('DAB 明细与核坐标不匹配')
+      }
+      scores[ordinal++] = score
+    }
+  }, onProgress)
+  if (ordinal !== count) throw new Error('DAB 明细核数不一致')
+  return scores
+}
+
+// Original counts stay available for reset. The point ordinal also identifies
+// the full-precision score used by the corresponding contour in the worker.
 export class WsiPointIndex {
   constructor(transform) {
     this.transform = transform
     this.columns = Math.ceil(transform.width / CELL_SIZE)
     this.cells = new Map()
     this.counts = [0, 0, 0, 0]
+    this.size = 0
+    this.geoScores = []
+    this.idPrefix = 0
+    this.otherIds = new Map()
   }
 
   addPoint(x, y, grade) {
@@ -137,7 +171,7 @@ export class WsiPointIndex {
       cell = { points: [], counts: [0, 0, 0, 0] }
       this.cells.set(key, cell)
     }
-    cell.points.push(x, y, grade)
+    cell.points.push(x, y, grade, this.size++)
     cell.counts[grade]++
     this.counts[grade]++
   }
@@ -152,6 +186,19 @@ export class WsiPointIndex {
       const x = gridCoordinate(sourceX, originX, scaleX)
       const y = gridCoordinate(sourceY, originY, scaleY)
       if (!(x >= 0 && y >= 0 && x < width && y < height)) continue
+      if (this.geoScores) {
+        const score = wsiDabValue(feature.properties)
+        if (score === null) this.geoScores = null
+        else this.geoScores.push(score)
+        // Normal exports are ordered 0..N-1, so they need no per-ID map.
+        // A reordered collection can still be matched without rounding scores.
+        const id = wsiNucleusId(feature.properties)
+        if (id === this.size && id === this.idPrefix) this.idPrefix++
+        else if (id !== null) {
+          if (id < this.idPrefix || this.otherIds.has(id)) this.duplicateId = true
+          this.otherIds.set(id, this.size)
+        }
+      }
       this.addPoint(x, y, wsiGrade(feature.properties))
     }
   }
@@ -170,9 +217,50 @@ export class WsiPointIndex {
     }
   }
 
-  countsIn({ left, top, right, bottom }) {
+  enableDab(thresholds, packed) {
+    const values = packed?.values ?? this.geoScores
+    if (!this.size || !values?.length) return false
+    if (this.duplicateId) throw new Error('DAB 明细中有重复的核编号')
+    if (values.length !== this.size) throw new Error('DAB 与核坐标数量不一致')
+    for (const { points } of this.cells.values()) {
+      for (let i = 0; i < points.length; i += 4) {
+        const score = values[points[i + 3]]
+        if (!Number.isFinite(score) || score < 0 || gradeFromDab(score, thresholds) !== points[i + 2]) {
+          throw new Error('单核 DAB 与原始分级不一致')
+        }
+      }
+    }
+    this.scores = values
+    this.tileStarts = packed?.starts
+    this.originalThresholds = thresholds
+    // Three binary searches per change, regardless of the number of nuclei.
+    this.sortedScores = Float64Array.from(values).sort()
+    return true
+  }
+
+  geoScore(id, fallback) {
+    if (id === null || !(this.idPrefix || this.otherIds.size)) return fallback
+    return this.scores[id < this.idPrefix ? id : this.otherIds.get(id)]
+  }
+
+  countsFor(thresholds) {
+    if (!thresholds || !this.scores) return this.counts.slice()
+    const [a, b, c] = thresholds.map((cutoff) => {
+      let lo = 0
+      let hi = this.size
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (this.sortedScores[mid] < cutoff) lo = mid + 1
+        else hi = mid
+      }
+      return lo
+    })
+    return [a, b - a, c - b, this.size - c]
+  }
+
+  countsIn({ left, top, right, bottom }, thresholds = null) {
     const { width, height } = this.transform
-    if (left <= 0 && top <= 0 && right >= width && bottom >= height) return this.counts.slice()
+    if (left <= 0 && top <= 0 && right >= width && bottom >= height) return this.countsFor(thresholds)
     const counts = [0, 0, 0, 0]
     if (left >= right || top >= bottom) return counts
     const startX = Math.max(0, Math.floor(left / CELL_SIZE))
@@ -185,16 +273,20 @@ export class WsiPointIndex {
         if (!cell) continue
         const x0 = col * CELL_SIZE
         const y0 = row * CELL_SIZE
-        if (x0 >= left && y0 >= top &&
-          x0 + CELL_SIZE <= right && y0 + CELL_SIZE <= bottom) {
+        const full = x0 >= left && y0 >= top && x0 + CELL_SIZE <= right && y0 + CELL_SIZE <= bottom
+        if (full && !thresholds) {
           for (let grade = 0; grade < 4; grade++) counts[grade] += cell.counts[grade]
           continue
         }
         const points = cell.points
-        for (let i = 0; i < points.length; i += 3) {
+        for (let i = 0; i < points.length; i += 4) {
           const x = points[i]
           const y = points[i + 1]
-          if (x >= left && y >= top && x < right && y < bottom) counts[points[i + 2]]++
+          if (full || (x >= left && y >= top && x < right && y < bottom)) {
+            const grade = thresholds && this.scores
+              ? gradeFromDab(this.scores[points[i + 3]], thresholds) : points[i + 2]
+            counts[grade]++
+          }
         }
       }
     }

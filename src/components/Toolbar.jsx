@@ -130,6 +130,7 @@ export function ToolPicker({ label, items, value, onChange, disabled = false }) 
 
 export function ToolbarSlider({
   label, ariaLabel, title, min = 0, max, step, value, displayValue, onChange, disabled = false,
+  onKeyDown, keepFocus = false,
 }) {
   return (
     <label className="toolbar-slider" title={title}>
@@ -144,8 +145,9 @@ export function ToolbarSlider({
         aria-label={ariaLabel}
         aria-valuetext={displayValue}
         onChange={(event) => onChange(Number(event.target.value))}
+        onKeyDown={onKeyDown}
         // Return arrow keys to the workspace after a drag. Tab still focuses the slider.
-        onPointerUp={(event) => event.currentTarget.blur()}
+        onPointerUp={keepFocus ? undefined : (event) => event.currentTarget.blur()}
         disabled={disabled}
         style={{ '--progress': `${((value - min) / (max - min)) * 100}%` }}
       />

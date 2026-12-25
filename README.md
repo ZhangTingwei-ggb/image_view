@@ -49,7 +49,7 @@ npm run preview
 .../20260924_gd_he_ihc/test/image_all
 ```
 
-IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级目录自动识别** 导入，或直接拖入应用。低倍显示切片原图，放大后按需显示预测核轮廓。请保留输出中的 `image_view_wsi.json`、`wsi_pyramid.bin`、`points.bin` 和 `contours.bin`；旧版输出中的 `points.geojson` 与 `image_patch_*/ihc_geo/` 仍可读取。旧版结果若缺少金字塔，需重新运行 WSI 推理。
+IHC_YOLO 的 WSI 推理输出目录也可以用 **快速选择单个上级目录自动识别** 导入，或直接拖入应用。低倍显示切片原图，放大后按需显示预测核轮廓。请保留 `image_view_wsi.json`、`wsi_pyramid.bin`、`points.bin`、`contours.bin` 和逐核 DAB 文件 `dab.bin`。旧版 `points.geojson` 与 `image_patch_*/ihc_geo/` 仍可读取。没有图像金字塔的目录需要先生成金字塔及其索引。
 
 建议保留同目录的 `summary.json`。打开时可以先查看推理汇总及切片图像，核坐标读取进度显示在底栏。没有可用的汇总文件时，等核坐标读取完成后显示统计。若缺少 `points.bin` 或旧版 `points.geojson`，仍可查看原图、已有轮廓和有效的推理汇总，当前视野统计不可用。
 
@@ -67,7 +67,7 @@ IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级
 - HE / IHC 图像自动配对，支持两个 GeoJSON 同时归档到同一切片组
 - HE 标测统一按亮黄 `#ffea00` 显示（旧 GeoJSON 里的 QuPath 红 `[255,0,0]` 会自动映射为亮黄）；HE/IHC 阳性细胞统一按红色 `#ef4444` 显示
 - **Mask 叠加、涂改与训练标签**：`batch_cut_he_ihc.py` / `cut_patches.py` 切 patch 时会一并输出 `<stem>_mask.png`（二值 0/255，肿瘤 class 1）。Mask 面板支持整张 Mask 选择导管原位癌（快捷键 `1`）、浸润性癌（`2`）或其他（`3`）；显示颜色分别为橙、红、蓝灰。Mask 模式下 `↑/↓` 切换上一组 / 下一组；切到有 Mask 的组会继续显示 Mask。类别 PNG 编码为其他 `0`、导管原位癌 `1`、浸润性癌 `2`；Mask 外像素也编码为 `0`，不设单独背景类别。“批量导出”将所有有 Mask 的切片组打包为 ZIP，按 `mask/`、`he/`、`ihc/` 放置对应 patch，并附带记录类别与文件对应关系的 `labels.json`。标签与涂改可撤销 / 重做并按切片组保存在浏览器 IndexedDB。
-- **IHC_YOLO WSI**：低倍浏览切片原图，放大后按需读取核轮廓。右侧细胞统计可切换 **全片** / **当前视野**，与 PATCH 使用相同的四级配色。
+- **IHC_YOLO WSI**：调节 **1+ / 2+ / 3+** 三条 DAB 阈值，实时更新核轮廓、四级计数和阳性率。右侧可切换 **全片** / **当前视野**，与 PATCH 使用相同的四级配色。
 - 双屏独立图层
   - HE 视图默认只显示 HE 标测（亮黄 #ffea00），可通过图层面板开启 IHC 标测（绿）
   - IHC 视图默认只显示 IHC 标测，可通过图层面板开启 HE 标测；两个图层均不再填充，只保留轮廓
@@ -87,7 +87,7 @@ IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级
 - 两点锚点配准：在任一侧点击放置基准锚点，拖动另一侧锚点对齐后一键应用偏移
 - 标注工具栏：**浏览** / **细胞核**、手动等级、**导出 GeoJSON**、填充透明度、DAB 阈值（0–0.1，步长 0.001）、撤销 / 重做 / 清空分级
 - Mask 面板：显示 / 隐藏、透明度、三类标签及随类别切换的 Mask 颜色（`1` / `2` / `3`）、**套索** / **画笔** / **橡皮**、笔刷大小、撤销 / 重做 / 清空涂改、类别 PNG / 数据集 ZIP 批量导出；工具栏可横向滚动适配窄屏
-- DAB 实时分级：拖动阈值时，`DAB >= 阈值` 的 IHC 细胞核立即变为强阳性红色，其余为阴性蓝色；HE 侧按 `pathoalign_matched_ihc` 匹配关系同步变色（阳性红、阴性绿、未匹配亮黄），无需重新计算
+- PATCH DAB 实时分级：拖动阈值时，`DAB >= 阈值` 的 IHC 细胞核立即变为强阳性红色，其余为阴性蓝色；HE 侧按 `pathoalign_matched_ihc` 匹配关系同步变色（阳性红、阴性绿、未匹配亮黄），无需重新计算
 - PATCH 右侧细胞统计：总细胞数、各等级数量与百分比、阳性率（≥1+），DAB 阈值和手动分级实时生效；默认收起，点 **标注** 才展开，退出标注自动收起
 - 顶栏中间是视图切换、双屏联动和 **配准 / 标注 / Mask**。一次只能打开一个工具栏；再次点击当前模式或点工具栏右端的 **×** 收起，浏览时仅保留顶栏
 - 手动分级自动保存在浏览器，刷新后可恢复；导出主 GeoJSON 时写入当前 DAB 阈值与每个细胞核的等级
@@ -134,6 +134,7 @@ IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级
     │   ├── SliceViewer.jsx         # Leaflet 双图、双标测图层、图像偏移
     │   ├── OverlayViewer.jsx       # HE / IHC 单画布叠加、透明度、双标测
     │   ├── YoloWsiViewer.jsx       # WSI 图像金字塔、核轮廓与统计
+    │   ├── WsiDabBar.jsx           # WSI 三条分级阈值与恢复原值
     │   ├── annotationTheme.js      # 标测配色与 pane 名称
     │   ├── ImportSourcesDialog.jsx # 四目录/四单文件/拖放导入
     │   ├── HelpDialog.jsx          # 使用教程和快捷键
@@ -158,6 +159,7 @@ IHC_YOLO 的新版 WSI 推理输出目录也可以用 **快速选择单个上级
         ├── wsiRenderer.js          # 视野变化、渲染调度与统计请求
         ├── wsiTiles.js             # 可见图块、JPEG 读取和缓存
         ├── wsiPoints.js            # 分块读取核坐标、空间索引和视野计数
+        ├── wsiDab.js               # WSI 单核 DAB、分级边界和 dab.bin 读取
         ├── wsiOverlay.js           # 统计查询与局部轮廓绘制
         ├── maskEditing.js          # Mask 类别、涂改与 PNG 导出
         ├── maskDatasetExport.js    # HE / IHC / Mask 训练集打包
@@ -271,7 +273,32 @@ export function longestCommonPrefix(strings = []) {
 - **当前视野** 在平移、缩放或调整窗口大小后更新，按核中心是否落入画布范围计数。空视野显示 0 个核，阳性率显示为 `—`。隐藏核轮廓不会改变统计。
 - `points.bin`（旧输出为 `points.geojson`）用于视野统计。每个核按其中心坐标和等级计数一次，轮廓跨图块也不会重复计算。若与 `summary.json` 的计数不同，底栏会提示。
 - 建议用支持 Web Worker 和 OffscreenCanvas 的新版浏览器打开大切片。缺少这些功能时会改用页面内的 Canvas 分块绘制，首次加载和浏览密集轮廓可能稍慢。
-- WSI 使用推理文件中已有的分级，显示配色与下方 PATCH 表格一致。浏览和切换统计范围不会修改推理文件。
+
+#### WSI 的三个 DAB 阈值
+
+打开时保留原始分级。切片标题下的 **DAB 阈值** 取自 `image_view_wsi.json` 的 `grade_thresholds`，缺失时读取同次推理 `summary.json` 中的 `calibration.thresholds`。核坐标与单核 DAB 校验完成后即可拖动，低倍或隐藏核轮廓时也能调节统计。
+
+- 三条滑块分别设置 **1+、2+、3+ 的下限**，始终保持递增。核内平均 DAB 低于 1+ 为阴性；达到某条下限即进入对应等级，达到多条时取最高等级。只有 1+ 下限会改变阳性率。
+- 通常范围为 `0–0.1`，若原始阈值更高会扩展范围。拖动或聚焦后按方向键以 `0.001` 微调，按住 Shift 加速。悬停可查看完整精度。只调整选中的阈值，另外两条保留原精度。
+- **恢复原值** 回到推理时的三个阈值和原分级。调整只影响本次浏览的核轮廓、数量、比例及阳性率，不改切片、核位置、推理文件或 PATCH 的单阈值。
+
+#### 旧结果如何启用调节
+
+| 目录内容 | 处理方式 |
+|---|---|
+| 新版 `dab.bin` | 直接导入，默认推理就会保存，无需 `--keep-analysis`。 |
+| v1 的 `points.geojson` 含逐核 `measurements.DAB` | 直接导入。通过核 ID 关联轮廓，优先使用点文件的完整精度。 |
+| v2 的 `points.bin`、`contours.bin` 和同次推理的 `points.geojson` | 保留 `summary.json`，直接导入。自动核对核 ID、坐标和分级。 |
+| v2 已保留清单、`points.bin` 和 `contours.bin`，另有 `nuclei.csv.gz` 或原始 WSI | 在 `IHC_YOLO` 根目录运行下方命令生成 `dab.bin`，再导入原目录。 |
+| 只有分级，没有逐核测量值或原始 WSI | 仍可浏览原分级和统计。无法仅凭等级精确还原单核 DAB，滑块禁用。 |
+
+```bash
+bash ihc_yolo/run.sh backfill_dab --run /path/to/wsi_result
+# 原始 WSI 已移动，或想直接从原始 WSI 复算时：
+bash ihc_yolo/run.sh backfill_dab --run /path/to/wsi_result --wsi /path/to/original.tiff
+```
+
+工具只新增 `dab.bin`，无需重新检测。按 ROI 推理的结果从原图复算时需保留 `summary.json` 的原始区域信息。请勿混用不同批次的文件；DAB 数据缺损或与原分级不符时，查看器保留原分级并提示。
 
 ### PATCH 配准开关与细胞统计
 

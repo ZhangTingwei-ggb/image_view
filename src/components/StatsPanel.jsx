@@ -48,6 +48,7 @@ export default function StatsPanel({
           : 'hidden w-[200px] xl:flex'
       }`}
       aria-label="细胞统计"
+      aria-busy={wsi?.updating}
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#2f343d] px-2.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -102,7 +103,7 @@ export default function StatsPanel({
               <span className="text-[10px] text-[#8b96a5]">总细胞数</span>
               {wsi && (
                 <span className="text-[9px] text-[#91a4bb]">
-                  {wsi.scope === 'viewport' ? '按核中心计数' : wsi.source}
+                  {wsi.updating ? '正在更新…' : wsi.scope === 'viewport' ? '按核中心计数' : wsi.source}
                 </span>
               )}
               {manual > 0 && (

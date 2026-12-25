@@ -12,6 +12,10 @@ import {
 const CONTOUR_MIN_ZOOM = -2
 const PIXELS_PER_CACHE = 12 * 1024 * 1024
 
+function contourKey(thresholds) {
+  return thresholds ? `contours:${thresholds.join(',')}` : 'contours'
+}
+
 function openOverlay(receive, onError) {
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
     try {
@@ -42,17 +46,22 @@ export function createWsiRenderer(map, canvas, caseData, update) {
   const minZoom = -image.max_level
   const overview = visibleTiles({ left: 0, top: 0, right: 1, bottom: 1 },
     'image', minZoom, image.tile_size)[0]
-  let options = { contours: Boolean(predictionTiles.length), viewportStats: false }
+  let options = { contours: Boolean(predictionTiles.length), viewportStats: false, thresholds: null }
+  let overlayThresholds = null
+  let batchStarted = false
   let disposed = false
   let indexed = false
   let failed = false
   let frame = 0
   let viewChanged = true
+  let regrading = false
   let view
   let imageTiles = []
   let overlayTiles = []
   let statsId = 0
   let statsTimer = 0
+  let statsBusy = false
+  let nextStats = null
   let zoomTimer = 0
   let pending = false
   let highZoom = false
@@ -76,8 +85,9 @@ export function createWsiRenderer(map, canvas, caseData, update) {
     concurrency: 1,
     onChange: scheduleDraw,
     load(tile) {
+      batchStarted = true
       const files = overlappingContours(predictionTiles, tile.bounds, tile.zoom)
-      worker.postMessage({ type: 'tile', tile, files })
+      worker.postMessage({ type: 'tile', tile, files, thresholds: overlayThresholds })
     },
   })
 
@@ -86,6 +96,7 @@ export function createWsiRenderer(map, canvas, caseData, update) {
   }
 
   function changeView() {
+    regrading = false
     viewChanged = true
     scheduleDraw()
   }
@@ -102,11 +113,25 @@ export function createWsiRenderer(map, canvas, caseData, update) {
       highZoom = showDetail
       update({ highZoom })
     }
+    queueOverlays()
+  }
+
+  function queueOverlays() {
+    // Freeze the cutoffs for all tiles in this frame, including later loads
+    // from the queue. Parent tiles use the same key to keep zooms consistent.
+    overlayThresholds = options.thresholds
+    batchStarted = false
     overlayTiles = highZoom && options.contours && !failed
-      ? visibleTiles(view.bounds, 'contours', zoom, OVERLAY_SIZE, Math.ceil(view.ratio)) : []
+      ? visibleTiles(view.bounds, contourKey(overlayThresholds), Math.round(view.zoom), OVERLAY_SIZE, Math.ceil(view.ratio)) : []
     // During wheel bursts, keep compositing the cache, and wait for the
     // destination zoom before asking the worker to rasterize a new level.
     overlays.update(zoomTimer ? [] : overlayTiles)
+  }
+
+  function recolor() {
+    regrading = true
+    queueOverlays()
+    scheduleDraw()
   }
 
   function draw() {
@@ -115,6 +140,15 @@ export function createWsiRenderer(map, canvas, caseData, update) {
       viewChanged = false
       queueTiles()
     }
+    const busy = overlays.pending() || Boolean(zoomTimer && overlayTiles.length)
+    if (busy !== pending) {
+      pending = busy
+      update({ pending })
+    }
+    // A stationary slide already has a complete canvas. Replace its contours
+    // together, so a drag never flashes a blank layer or mixes two cutoffs.
+    if (regrading && busy) return
+    regrading = false
     if (canvas.width !== view.width || canvas.height !== view.height) {
       canvas.width = view.width
       canvas.height = view.height
@@ -128,11 +162,7 @@ export function createWsiRenderer(map, canvas, caseData, update) {
     drawTiles(ctx, images, imageTiles, view, minZoom)
     drawTiles(ctx, overlays, overlayTiles, view, Math.round(view.zoom) - 1)
     ctx.restore()
-    const busy = overlays.pending() || Boolean(zoomTimer && overlayTiles.length)
-    if (busy !== pending) {
-      pending = busy
-      update({ pending })
-    }
+    if (contourKey(overlayThresholds) !== contourKey(options.thresholds)) recolor()
   }
 
   function zoomChanged() {
@@ -150,15 +180,36 @@ export function createWsiRenderer(map, canvas, caseData, update) {
   function invalidateStats() {
     statsId++
     clearTimeout(statsTimer)
+    nextStats = null
   }
 
-  function requestStats() {
+  // A nearly slide-sized viewport can contain millions of points. During a
+  // drag, queue only the newest settings behind a query already in progress.
+  function sendStats() {
+    if (statsBusy || !nextStats) return
+    statsBusy = true
+    worker.postMessage(nextStats)
+    nextStats = null
+  }
+
+  function requestStats(delay = 0) {
     invalidateStats()
-    if (!options.viewportStats || !indexed || failed) return
-    statsTimer = setTimeout(() => {
-      const { bounds } = getSlideView(map, image)
-      worker.postMessage({ type: 'stats', id: statsId, bounds })
-    }, 80)
+    if (!indexed || failed || (!options.viewportStats && !options.thresholds)) return
+    const query = () => {
+      const bounds = options.viewportStats ? getSlideView(map, image).bounds : null
+      nextStats = { type: 'stats', id: statsId, bounds, thresholds: options.thresholds }
+      sendStats()
+    }
+    if (delay) statsTimer = setTimeout(query, delay)
+    else query()
+  }
+
+  function invalidateViewportStats() {
+    if (options.viewportStats) invalidateStats()
+  }
+
+  function requestViewportStats() {
+    if (options.viewportStats) requestStats(80)
   }
 
   function receive(data) {
@@ -168,19 +219,35 @@ export function createWsiRenderer(map, canvas, caseData, update) {
     }
     switch (data.type) {
       case 'tile':
+        if (data.dabError) {
+          if (options.thresholds) {
+            setOptions({ ...options, thresholds: null })
+            update({ adjustedCounts: null, viewportCounts: null })
+          }
+          update({ dabAvailable: false, dabError: data.dabError })
+        } else if (data.error && data.key.startsWith(`${contourKey(options.thresholds)}/`)) {
+          update({ overlayError: true })
+        }
         overlays.finish(data.key, data.bitmap)
-        if (data.error) update({ overlayError: true })
         break
       case 'progress':
         update({ progress: data.percent })
         break
       case 'ready':
         indexed = true
-        update({ pointState: 'ready', counts: data.counts })
+        update({
+          pointState: 'ready', counts: data.counts,
+          dabAvailable: Boolean(data.dabAvailable), dabError: data.dabError,
+        })
         requestStats()
         break
       case 'stats':
-        if (data.id === statsId) update({ viewportCounts: data.counts })
+        statsBusy = false
+        if (data.id === statsId) {
+          const key = options.viewportStats ? 'viewportCounts' : 'adjustedCounts'
+          update({ [key]: data.counts, statsThresholds: options.thresholds })
+        }
+        sendStats()
         break
       case 'pointError':
         update({ pointState: 'error' })
@@ -195,29 +262,42 @@ export function createWsiRenderer(map, canvas, caseData, update) {
     if (disposed) return
     failed = true
     invalidateStats()
-    update({ pointState: 'error', overlayError: true, viewportCounts: null })
+    update({ pointState: 'error', overlayError: true, viewportCounts: null, dabAvailable: false })
     changeView()
   })
   worker.postMessage({
     type: 'open', file: caseData.pointsFile, transform: caseData.pointTransform, colors: GRADE_COLORS,
+    dabFile: caseData.dabFile, tileCount: caseData.tileCount, gradeThresholds: caseData.gradeThresholds,
+    analysisPoints: caseData.analysisPoints, analysisTiles: caseData.analysisPoints ? predictionTiles : null,
   })
 
   map.on('move resize', changeView)
   map.on('zoom', zoomChanged)
-  map.on('movestart', invalidateStats)
-  map.on('moveend resize', requestStats)
+  map.on('movestart', invalidateViewportStats)
+  map.on('moveend resize', requestViewportStats)
   scheduleDraw()
 
-  return {
-    setOptions(next) {
-      const changed = options.viewportStats !== next.viewportStats
-      options = next
-      if (changed) {
-        update({ viewportCounts: null })
-        requestStats()
-      }
+  function setOptions(next) {
+    const scopeChanged = options.viewportStats !== next.viewportStats
+    const gradesChanged = contourKey(next.thresholds) !== contourKey(options.thresholds)
+    const onlyRecolor = gradesChanged && !viewChanged && !zoomTimer && highZoom && options.contours && next.contours
+    options = next
+    if (gradesChanged) update({ overlayError: false })
+    if (scopeChanged) update({ viewportCounts: null, adjustedCounts: null, statsThresholds: null })
+    if (scopeChanged || gradesChanged) requestStats()
+    if (onlyRecolor) {
+      // A dense viewport may take longer to paint than the interval between
+      // pointer events. Finish one frame, then use only the latest settings.
+      // Reset, panning, and zooming always supersede work immediately.
+      if (!regrading || !batchStarted || !next.thresholds) recolor()
+    } else {
+      if (gradesChanged) overlays.update([])
       changeView()
-    },
+    }
+  }
+
+  return {
+    setOptions,
     destroy() {
       disposed = true
       invalidateStats()
@@ -225,8 +305,8 @@ export function createWsiRenderer(map, canvas, caseData, update) {
       cancelAnimationFrame(frame)
       map.off('move resize', changeView)
       map.off('zoom', zoomChanged)
-      map.off('movestart', invalidateStats)
-      map.off('moveend resize', requestStats)
+      map.off('movestart', invalidateViewportStats)
+      map.off('moveend resize', requestViewportStats)
       worker.terminate()
       images.close()
       overlays.close()

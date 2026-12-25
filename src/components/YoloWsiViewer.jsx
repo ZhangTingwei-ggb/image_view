@@ -4,6 +4,7 @@ import { AlertTriangle, BarChart3, Eye, EyeOff, Loader2, Maximize2 } from 'lucid
 import { GRADE_ORDER } from '../utils/annotations'
 import { createWsiRenderer } from '../utils/wsiRenderer'
 import StatsPanel from './StatsPanel'
+import WsiDabBar from './WsiDabBar'
 
 const WIDE_SCREEN = '(min-width: 768px)'
 
@@ -46,7 +47,7 @@ function WsiStatus({ status, message, contours, count, roi }) {
 }
 
 export default function YoloWsiViewer({ caseData }) {
-  const { manifest, summaryCounts, predictionTiles } = caseData
+  const { manifest, summaryCounts, predictionTiles, gradeThresholds } = caseData
   const { image, slide_name: name, stain } = manifest
   const roi = manifest.whole_slide_processed === false
   const mapNodeRef = useRef(null)
@@ -54,6 +55,7 @@ export default function YoloWsiViewer({ caseData }) {
   const canvasRef = useRef(null)
   const rendererRef = useRef(null)
   const [contours, setContours] = useState(Boolean(predictionTiles.length))
+  const [cutoffs, setCutoffs] = useState(gradeThresholds)
   const [scope, setScope] = useState('slide')
   const [wide, setWide] = useState(() => window.matchMedia(WIDE_SCREEN).matches)
   const [statsOpen, setStatsOpen] = useState(wide)
@@ -62,6 +64,8 @@ export default function YoloWsiViewer({ caseData }) {
   })
   const ContourIcon = contours ? Eye : EyeOff
   const viewportStats = scope === 'viewport' && statsOpen
+  const thresholds = status.dabAvailable && cutoffs?.some((value, i) => value !== gradeThresholds[i])
+    ? cutoffs : null
 
   const fitView = useCallback(() => {
     mapRef.current?.fitBounds([[0, 0], [image.height, image.width]], {
@@ -114,10 +118,11 @@ export default function YoloWsiViewer({ caseData }) {
   }, [caseData, image, fitView])
 
   useEffect(() => {
-    rendererRef.current?.setOptions({ contours, viewportStats })
-  }, [contours, viewportStats])
+    rendererRef.current?.setOptions({ contours, viewportStats, thresholds })
+  }, [contours, viewportStats, thresholds])
 
-  const slideStats = toStats(status.counts ?? summaryCounts)
+  const slideStats = toStats((thresholds ? status.adjustedCounts : null) ?? status.counts ?? summaryCounts)
+  const updating = (viewportStats || Boolean(thresholds)) && thresholds?.join() !== status.statsThresholds?.join()
   const mismatch = status.counts && summaryCounts?.some((n, i) => n !== status.counts[i])
   const warnings = [
     status.imageError && '部分图像图块无法读取',
@@ -181,6 +186,10 @@ export default function YoloWsiViewer({ caseData }) {
             )}
           </div>
         </header>
+        <WsiDabBar
+          defaults={gradeThresholds} thresholds={thresholds} onChange={setCutoffs}
+          status={status} compact={manifest.version === 2}
+        />
         <div className="relative min-h-0 flex-1 overflow-hidden bg-[#17191c]">
           <div ref={mapNodeRef} role="application" aria-label="IHC WSI 深度缩放查看器" className="absolute inset-0">
             <canvas
@@ -207,10 +216,10 @@ export default function YoloWsiViewer({ caseData }) {
         onToggleCollapsed={() => setStatsOpen((v) => !v)}
         stats={scope === 'slide' ? slideStats : toStats(status.viewportCounts)}
         wsi={{
-          roi, scope, onScopeChange: setScope, stain,
-          source: status.counts ? '核坐标统计' : '推理汇总',
+          roi, scope, onScopeChange: setScope, stain, updating,
+          source: thresholds ? 'DAB 实时分级' : status.counts ? '核坐标统计' : '推理汇总',
           emptyMessage: status.pointState === 'error'
-            ? '无法读取核坐标，请检查 points.geojson。'
+            ? '无法读取核坐标，请检查 points.bin 或 points.geojson。'
             : status.pointState === 'loading'
               ? `正在读取核坐标 ${status.progress}%`
               : '正在统计当前视野…',
